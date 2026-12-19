@@ -17,7 +17,7 @@
 | `scripts/lib/png.mjs` | 零依赖 PNG 编解码（8-bit，非隔行，colorType 0/2/3/4/6） |
 | `scripts/lib/md.mjs` | Markdown 表格解析（锚定表 / parity 表） |
 | `scripts/lib/skeleton.mjs` | 指纹比较与静态 HTML 标签树指纹 |
-| `scripts/selftest.mjs` | 正反自测（50 项，含 ui-kit 组件/Toast 优先级/audit/probe 一致性 + DUCK 派生 8 页面骨架 + 扩展式任务页 TaskGroup + 死控件 inert 检查 + 真实页面竖切透传 art/本地化标签），**任何脚本改动必须保持全绿并补反例** |
+| `scripts/selftest.mjs` | 正反自测（73 项，含 ui-kit 组件/Toast 优先级/audit/probe 一致性 + DUCK 派生 8 页面骨架 + 扩展式任务页 TaskGroup + 死控件 inert 检查 + 真实页面竖切透传 art/本地化标签），**任何脚本改动必须保持全绿并补反例** |
 
 全部零 npm 依赖，Node ≥ 18 直跑：`node scripts/<name>.mjs ...`。
 
@@ -139,7 +139,7 @@ node scripts/workline-lock.mjs status
 
 
 ```bash
-node scripts/selftest.mjs   # 期望 50/50 passed
+node scripts/selftest.mjs   # 期望 73/73 passed
 ```
 
 覆盖：PNG 编解码往返；g6 正例 PASS+报告落盘；换皮 FAIL、无变化 FAIL、polish 豁免；视口不一致 FAIL、像素明显不同 FAIL；锚定表非法层级/缺截图 FAIL；parity missing 无处置 FAIL；差距清单缺问 FAIL；缺输入 BLOCKED；skeleton-hash 三种 verdict；**probe-skeleton.js 真实 IIFE 在假 DOM 上判 RESKIN/SKELETON_CHANGED**；单写者冲突、构建锁独占/释放/超时接管、seal 需持锁、verify 抓 DRIFT、缺产物 exit 2；studio-gate 全绿 PASS、单门禁 FAIL 其余仍执行、blocked code 2 → BLOCKED、缺必需门禁 → BLOCKED（永不 PASS）、超时 → FAIL(timedOut)、坏 manifest → exit 3。

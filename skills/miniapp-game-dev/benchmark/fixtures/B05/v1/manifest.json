@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "bench.fixture/1",
+  "version": 1,
+  "taskId": "B05",
+  "immutable": true,
+  "createdAt": "2026-12-19T15:00:00+08:00",
+  "files": [
+    {
+      "path": "package.json",
+      "sha256": "d108ed1dc6c1c2eb84670c138ab4574da8fb18992c6a4df1e24cb33a0b465d23",
+      "bytes": 89
+    },
+    {
+      "path": "src/economy.js",
+      "sha256": "3bdaf556a468e7af8fe31c33d8df2edfa9fa8756571c2d0532fd589869c8a0e7",
+      "bytes": 390
+    },
+    {
+      "path": "src/geometry.js",
+      "sha256": "ced7dfccdf1b8b59d528c2ac8169903f4c8820f921dd0abdb184b3330e20cf67",
+      "bytes": 196
+    },
+    {
+      "path": "src/main.js",
+      "sha256": "a0d2b64ef41ffba08e83f1bc7163da60825e73e7ca9e58cf020fcd5759526587",
+      "bytes": 533
+    },
+    {
+      "path": "src/rules.js",
+      "sha256": "ce10a80be7fa1a09775fcd05babac24c110f59c8e99a84459dcba1449677fafb",
+      "bytes": 210
+    },
+    {
+      "path": "src/scoring.js",
+      "sha256": "c591196647329bce3cea9c5c26c7b52d8f92e3afc0257f6f90942c9508f336b1",
+      "bytes": 229
+    },
+    {
+      "path": "src/state.js",
+      "sha256": "27252b88bbd8fa98de86e8e77817eb59d146df86dec2b5a26a36a9838e8036ee",
+      "bytes": 234
+    }
+  ],
+  "bundleSha256": "e103118a4b53013477474122a83d6a6639e3ec18bf85fe805beeb965dacdaee3",
+  "bundleAlgorithm": "sha256-of-canonical-files-list",
+  "changelog": [
+    {
+      "version": 1,
+      "date": "2026-12-19T15:00:00+08:00",
+      "note": "初始带缺陷基线（零依赖 Node ESM 示例项目）"
+    }
+  ],
+  "runHint": {
+    "entry": "node src/main.js",
+    "nodeMin": "18"
+  }
+}

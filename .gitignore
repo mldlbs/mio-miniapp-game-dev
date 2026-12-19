@@ -1,0 +1,11 @@
+# Benchmark 隐藏验收材料（QA 独占）：触发用例 / 变异池 / 种子缺陷位置 / 采样点
+# ADR-06 + ADR 221 §2.3 L142 / §4.2 L700：发布包排除，永不对外
+skills/miniapp-game-dev/benchmark/hidden/
+
+# Benchmark 运行产物（每次评测生成，含 runId/时间戳，不入库）
+skills/miniapp-game-dev/benchmark/runs/
+
+# 临时文件 / 探针
+.tmp-*
+.probe-*
+*.log

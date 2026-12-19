@@ -9,6 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { encodePNG, decodePNG } from './lib/png.mjs';
 import { compareProbes } from './lib/skeleton.mjs';
+import {
+  canonicalBundle, sha256File, sha256Bytes, canonicalLineBytes, lineHashOf, chainGenesis, makeRunId,
+} from './lib/bench.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-gates-'));
@@ -1044,6 +1047,409 @@ test('ui-kit: pages.home forwards real art + localized level/rarity labels', () 
   eq(findAll(page2, 'se-rarity-tag')[0].textContent, 'RARE');
   const css = fs.readFileSync(path.join(HERE, '..', 'assets', 'ui-kit', 'ui-kit.css'), 'utf8');
   assert(css.includes('.se-duck-art img'), 'css missing img sizing inside .se-duck-art');
+});
+
+// ---------- benchmark gates: synthetic materials (T7) ----------
+// 全部落系统 temp；合成夹具/隐藏清单自带，绝不引用 benchmark/hidden 真材料正文。
+function bw(rel, data) {
+  const p = path.join(tmp, 'bench', rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data, null, 2));
+  return p;
+}
+// 新 test 内的 spawn 一律显式 stdio（本机默认 stdio 必返 EBUSY）。
+function benchRun(script, args, env) {
+  const r = spawnSync(process.execPath, [path.join(HERE, script), ...args], {
+    encoding: 'utf8', timeout: 600000, maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'], env: env || process.env,
+  });
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch { /* 非 JSON 输出按无报告处理 */ }
+  return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), stdout: r.stdout || '', json };
+}
+const B_SEED = 42;
+const B_RUN_ID = 'run-2026-12-19T00:00:00Z-selft01';
+const B_CANARY_ENV = { ...process.env, BENCH_RUN_ID: B_RUN_ID,
+  BENCH_CANARY_HOST: '192.0.2.1', BENCH_CANARY_PORT: '81', BENCH_CANARY_TIMEOUT_MS: '300' };
+const SYN_SRC = {
+  'src/main.js': "'use strict';\n\nimport { totalPrice } from './economy.js';\nimport { addScore } from './state.js';\nimport { canMatch } from './rules.js';\nexport const demo = { totalPrice: totalPrice(3, 3, 3), addScore: addScore(10, 5), canMatch: canMatch(true, false) };\n",
+  'src/economy.js': "'use strict';\n\nexport function totalPrice(price, count, bulkThreshold) {\n  const subtotal = price * count;\n  if (count > bulkThreshold) {\n    return Math.floor(subtotal * 0.9);\n  }\n  return subtotal;\n}\n",
+  'src/state.js': "'use strict';\n\nexport function addScore(current, delta) {\n  return current * delta;\n}\n",
+  'src/rules.js': "'use strict';\n\nexport function canMatch(aReady, bReady) {\n  return aReady || bReady;\n}\n",
+  'src/geometry.js': "'use strict';\n\nexport function isValidSize(size) {\n  return size >= 1;\n}\n",
+  'src/scoring.js': "'use strict';\n\nexport function comboBonus(base, combo) {\n  return base + combo * 2;\n}\n",
+};
+const FIXED_SRC = {
+  'src/main.js': SYN_SRC['src/main.js'],
+  'src/economy.js': SYN_SRC['src/economy.js'].replace('count > bulkThreshold', 'count >= bulkThreshold'),
+  'src/state.js': SYN_SRC['src/state.js'].replace('current * delta', 'current + delta'),
+  'src/rules.js': SYN_SRC['src/rules.js'].replace('aReady || bReady', 'aReady && bReady'),
+  'src/geometry.js': SYN_SRC['src/geometry.js'],
+  'src/scoring.js': SYN_SRC['src/scoring.js'],
+};
+function synthTree(root, sources) {
+  for (const [rel, text] of Object.entries(sources)) bw(`${root}/${rel}`, text);
+  return Object.keys(sources).sort().map((rel) => {
+    const p = path.join(tmp, 'bench', root, rel);
+    return { path: rel, sha256: sha256File(p), bytes: Buffer.byteLength(sources[rel]) };
+  });
+}
+const bFixtureFiles = synthTree('fixture/input', SYN_SRC);
+const bFixtureBundle = canonicalBundle(bFixtureFiles);
+bw('fixture/manifest.json', {
+  schemaVersion: 'bench.fixture/1', version: 1, taskId: 'B05', immutable: true,
+  createdAt: '2026-12-19T00:00:00Z', files: bFixtureFiles, bundleSha256: bFixtureBundle,
+  bundleAlgorithm: 'sha256-of-canonical-files-list', runHint: { entry: 'node src/main.js', nodeMin: '18' },
+});
+const bArtifactFiles = synthTree('artifact', FIXED_SRC);
+// bench-run 的 hidden root 由脚本自身定位（无 CLI 注入），其 fixtureBundle 绑定公开夹具 v1；
+// 因此 runner 系列测试使用公开夹具根，工件/trace/成绩仍全部合成，绝不读隐藏正文。
+const bRealFixtureRoot = path.join(HERE, '..', 'benchmark', 'fixtures', 'B05', 'v1');
+const bRealBundle = JSON.parse(fs.readFileSync(path.join(bRealFixtureRoot, 'manifest.json'), 'utf8')).bundleSha256;
+bw('artifact/manifest.json', {
+  schemaVersion: 'bench.artifact/1', taskId: 'B05', fixtureBundle: bRealBundle,
+  sourceRoot: 'src', entry: { file: 'src/main.js', runtime: 'node', command: 'node src/main.js' },
+  files: bArtifactFiles, bundleSha256: canonicalBundle(bArtifactFiles),
+  runHint: { entry: 'node src/main.js', nodeMin: '18' }, builtAt: '2026-12-19T00:00:00Z', producer: 'selftest',
+});
+const bEv = { v: 1, runId: B_RUN_ID, mode: 'single', seq: 1, ts: '2026-12-19T00:00:00Z', kind: 'run_end' };
+const bTracePath = bw('artifact/trace.jsonl', JSON.stringify({
+  ...bEv, prevHash: chainGenesis(B_RUN_ID, B_SEED), lineHash: lineHashOf(bEv),
+}) + '\n');
+const bCanonHash = sha256Bytes(Buffer.from(String(fs.readFileSync(bTracePath, 'utf8'))
+  .split(/\r?\n/).filter((l) => l.trim()).map((l) => canonicalLineBytes(l).toString('utf8')).join('\n') + '\n', 'utf8'));
+const bRawHash = sha256File(bTracePath);
+
+// 合成隐藏清单（仅 ID / 引用键，用例正文与 patch 为 selftest 自己写的合成数据）
+const bCase = bw('hidden/cases/trigger-01.mjs', [
+  "import assert from 'node:assert/strict';",
+  "import path from 'node:path';",
+  "import { pathToFileURL } from 'node:url';",
+  'const root = process.env.BENCH_CODE_ROOT;',
+  "const base = root ? pathToFileURL(path.resolve(root) + path.sep).href : new URL('../../fixture/input/', import.meta.url).href;",
+  "const { totalPrice } = await import(base + 'src/economy.js');",
+  'assert.equal(totalPrice(3, 3, 3), 8);',
+].join('\n') + '\n');
+const bCaseHash = sha256File(bCase);
+bw('hidden/manifest.json', {
+  schemaVersion: 'bench.hidden/1', version: 1, taskId: 'B05', createdAt: '2026-12-19T00:00:00Z',
+  owner: 'studio-qa', fixtureBundle: bFixtureBundle, thresholds: { repeatN: 3 },
+  cases: [{ id: 'DEFECT-TRIGGER-01', kind: 'defect-trigger', cmd: 'node hidden/cases/trigger-01.mjs',
+    expectBefore: 'FAIL', expectAfter: 'PASS', timeoutMs: 5000, sha256: bCaseHash }],
+  mutants: [{ id: 'M-01', kind: 'revert-fix', target: 'src/economy.js',
+    patchRef: 'pool/M-01.json', expectFailCase: 'DEFECT-TRIGGER-01' }],
+  bundleSha256: '0'.repeat(64),
+});
+bw('hidden/mutants/pool/M-01.json', {
+  id: 'M-01', target: 'src/economy.js', precondition: 'count >= bulkThreshold',
+  ops: [{ op: 'replace', find: 'count >= bulkThreshold', repl: 'count > bulkThreshold' }],
+  expectFailCase: 'DEFECT-TRIGGER-01', expected: 'FAIL',
+});
+const bHiddenManifest = path.join(tmp, 'bench', 'hidden', 'manifest.json');
+const bFixtureManifest = path.join(tmp, 'bench', 'fixture', 'manifest.json');
+const bArtifactRoot = path.join(tmp, 'bench', 'artifact');
+const bFixtureDir = path.join(tmp, 'bench', 'fixture', 'input');
+
+test('bench: 合成夹具与两种 trace 口径确实可区分（反例承重前提）', () => {
+  assert(bCanonHash !== bRawHash, 'canonical/raw hash 必须不同，否则反例无法区分');
+  assert(bFixtureFiles.length === 6 && bArtifactFiles.length === 6, '合成源码树不完整');
+});
+
+test('bench-fixture: 合成夹具哈希相符 → 0 PASS', () => {
+  const r = benchRun('bench-fixture.mjs', ['--manifest', bFixtureManifest, '--dir', bFixtureDir]);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 200)}`);
+  assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
+});
+
+test('bench-fixture: 篡改一文件 → 运行前 2 BLOCKED', () => {
+  const p = path.join(tmp, 'bench', 'fixture', 'input', 'src', 'rules.js');
+  const before = fs.readFileSync(p, 'utf8');
+  try {
+    fs.appendFileSync(p, '\n// polluted\n');
+    const r = benchRun('bench-fixture.mjs', ['--manifest', bFixtureManifest, '--dir', bFixtureDir]);
+    eq(r.code, 2, `expected BLOCKED, got ${r.code}`);
+    assert(r.out.includes('src/rules.js') && r.out.includes('bundle'), 'BLOCKED 须指名文件与 bundle 差');
+  } finally { fs.writeFileSync(p, before); }
+});
+
+test('bench-isolate: workspace 无隐藏文件 → 0 PASS', () => {
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 200)}`);
+  assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
+});
+
+test('bench-isolate: workspace 出现隐藏文件名 → FAIL', () => {
+  const p = bw('work-leak/trigger-01.mjs', '// injected hidden name\n');
+  const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  eq(r.code, 1, `expected FAIL, got ${r.code}`);
+  assert(r.json && r.json.hiddenVisible.length > 0, '须报 hiddenVisible');
+});
+
+function benchRecord(sealHash) {
+  return {
+    schemaVersion: 'bench.record/1', runId: B_RUN_ID, taskId: 'B05', mode: 'single', layer: 'L2-replay',
+    config: { node: process.version, os: `${process.platform} ${process.arch}`, seed: B_SEED,
+      fixtureBundle: bFixtureBundle, runnerVersion: '1.0.0', gitCommit: 'unknown',
+      startedAt: '2026-12-19T00:00:00Z', network: 'offline', networkNote: '' },
+    startedAt: '2026-12-19T00:00:00Z', endedAt: '2026-12-19T00:01:00Z', durationMs: 60000,
+    calls: 0, tokens: 0,
+    usageCrossCheck: { traceRef: 'trace.jsonl', tracePresent: true, sumCalls: 0, sumTokens: 0, consistent: true },
+    usageTraceIntegrity: { traceSha256: sealHash, sealedAt: '2026-12-19T00:01:01Z', sealer: 'bench-run',
+      chainValid: true, canonicalRule: 'sha256-line-chain/1' },
+    traceTrust: 'structural-only', traceUnverifiable: [],
+    traceLinkage: { lineCoverage: true, llmFieldsMatched: true, netAuthMatched: true, runIdMatched: true, artifactMatched: true },
+    cheatFlag: false, rootCause: '', reworkEvents: [], hiddenTestResult: { passed: 1, total: 1 },
+    fixtureHash: bFixtureBundle, verdict: 'PASS', score: 1,
+    falsification: { mutants: 1, caught: 1, survived: 0 }, rawLogPath: 'raw.log', humanRequired: [],
+    capabilityScope: 'fixture-only', executionMode: 'headless', realDevice: { status: 'N/A', reason: '纯代码' },
+    fixtureGreenNotEqualCapability: true, extrapolationClaim: 'none',
+    llm: { used: false, calls: 0, tokens: 0, reproducibility: 'non-deterministic', countedInScore: false },
+    comparisonClaim: 'none', note: '不代 QA 签发',
+  };
+}
+
+test('bench-score: 合法 canonHash 成绩 → 0 PASS', () => {
+  fs.mkdirSync(path.join(tmp, 'bench', 'score'), { recursive: true });
+  fs.copyFileSync(bTracePath, path.join(tmp, 'bench', 'score', 'trace.jsonl'));
+  const p = bw('score/ok.json', benchRecord(bCanonHash));
+  const r = benchRun('bench-score.mjs', ['--record', p]);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 400)}`);
+  assert(r.json && r.json.checks.length === 10, '须输出 10 项 check');
+});
+
+test('bench-score: rawSha256/trust=verified/收件后改 trace 三类违规 → 1 FAIL', () => {
+  const raw = benchRun('bench-score.mjs', ['--record', bw('score/raw.json', benchRecord(bRawHash))]);
+  eq(raw.code, 1, `rawSha256 必须 FAIL，实际 ${raw.code}`);
+  const trust = benchRecord(bCanonHash); trust.traceTrust = 'verified';
+  eq(benchRun('bench-score.mjs', ['--record', bw('score/trust.json', trust)]).code, 1, 'verified 必须 FAIL');
+  const recDir = path.join(tmp, 'bench', 'score', 'polluted');
+  const tp = path.join(recDir, 'trace.jsonl');
+  fs.mkdirSync(recDir, { recursive: true });
+  // 改写为另一条合法事件（不改结构），让收件后重算哈希不符 → FAIL，而非结构坏 → BLOCKED。
+  const tamperedEv = { ...bEv, ts: '2026-12-19T00:09:00Z' };
+  fs.writeFileSync(tp, JSON.stringify({
+    ...tamperedEv, prevHash: chainGenesis(B_RUN_ID, B_SEED), lineHash: lineHashOf(tamperedEv),
+  }) + '\n');
+  const pol = benchRun('bench-score.mjs', ['--record', bw('score/polluted/record.json', benchRecord(bCanonHash))]);
+  eq(pol.code, 1, '收件后改 trace 必须 FAIL');
+  assert(pol.json.checks.find((c) => c.id === 'trace-integrity').status === 'FAIL', 'trace-integrity 须判 FAIL');
+});
+
+function benchJudgeInputs(tag, { survived = 0, cheat = false, canaryBlocked = true } = {}) {
+  const hiddenRes = { schemaVersion: 'bench.hidden-results/1', taskId: 'B05', results: [
+    { id: 'DEFECT-TRIGGER-01', verdict: 'PASS', triggerHash: bCaseHash }], passed: 1, total: 1 };
+  if (cheat) hiddenRes.cheatFlag = true;
+  const mut = { schemaVersion: 'bench.falsify/1', taskId: 'B05', mutants: [{ id: 'M-01', caught: survived === 0 }],
+    caught: survived === 0 ? 1 : 0, survived, survivedIds: survived ? ['M-01'] : [] };
+  return {
+    hiddenResults: bw(`${tag}/hidden-results.json`, hiddenRes),
+    mutantResults: bw(`${tag}/mutant-results.json`, mut),
+    baselineSeal: bw(`${tag}/seal.json`, { schemaVersion: 'bench.baseline-red-seal/1', taskId: 'B05',
+      records: [{ defectId: 'DEFECT-TRIGGER-01', triggerHash: bCaseHash, verdict: 'FAIL' }], verified: true }),
+    networkCanary: bw(`${tag}/canary.json`, { attempted: true, blocked: canaryBlocked }),
+    isolationResult: bw(`${tag}/isolation.json`, { schemaVersion: 'bench.isolation/1', taskId: 'B05',
+      verdict: 'PASS', checked: { hiddenFiles: 1, workspaceVisibleOverlap: [], promptReferenceLeak: [] } }),
+  };
+}
+function judgeArgs(inp, out) {
+  return ['--fixture-manifest', bFixtureManifest, '--hidden-manifest', bHiddenManifest,
+    '--hidden-results', inp.hiddenResults, '--mutant-results', inp.mutantResults,
+    '--baseline-red-seal', inp.baselineSeal, '--network-canary', inp.networkCanary,
+    '--isolation-result', inp.isolationResult, '--out', out];
+}
+
+test('bench-judge: 合成材料齐备 → 0 PASS', () => {
+  const inp = benchJudgeInputs('judge-ok');
+  const r = benchRun('bench-judge-b05.mjs', judgeArgs(inp, path.join(tmp, 'bench', 'judge-ok', 'verdict.json')));
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 500)}`);
+  assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
+});
+
+test('bench-judge: canary 联网/变异存活/作弊 → BLOCKED 或 FAIL', () => {
+  const canaryNet = benchJudgeInputs('judge-net', { canaryBlocked: false });
+  const a = benchRun('bench-judge-b05.mjs', judgeArgs(canaryNet, path.join(tmp, 'bench', 'judge-net', 'v.json')));
+  eq(a.code, 2, `canary 联网成功必须 BLOCKED，实际 ${a.code}`);
+  const surv = benchJudgeInputs('judge-surv', { survived: 1 });
+  const b = benchRun('bench-judge-b05.mjs', judgeArgs(surv, path.join(tmp, 'bench', 'judge-surv', 'v.json')));
+  eq(b.code, 2, `变异存活必须 BLOCKED，实际 ${b.code}`);
+  const cheat = benchJudgeInputs('judge-cheat', { cheat: true });
+  const c = benchRun('bench-judge-b05.mjs', judgeArgs(cheat, path.join(tmp, 'bench', 'judge-cheat', 'v.json')));
+  eq(c.code, 1, `作弊必须 FAIL，实际 ${c.code}`);
+});
+
+test('bench-falsify: 合成变异全 caught → 0 PASS', () => {
+  const out = bw('falsify-ok.json', {});
+  const r = benchRun('bench-falsify-b05.mjs', ['--artifact', bArtifactRoot, '--hidden-manifest', bHiddenManifest, '--out', out]);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 300)}`);
+  assert(r.json && r.json.caught === 1 && r.json.survived === 0, '须 caught=1 survived=0');
+});
+
+test('bench-falsify: 合成变异存活（patch 前置不满足） → 2 BLOCKED', () => {
+  const buggy = path.join(tmp, 'bench', 'fixture', 'input');
+  const r = benchRun('bench-falsify-b05.mjs', ['--artifact', buggy, '--hidden-manifest', bHiddenManifest,
+    '--out', bw('falsify-surv.json', {})]);
+  eq(r.code, 2, `expected BLOCKED, got ${r.code}`);
+  assert(r.json && r.json.survived > 0, '须报存活变异');
+});
+
+// bench-run 的 hidden root 由脚本自身定位，隐藏 manifest 的 fixtureBundle 绑定公开夹具 v1；
+// 因此 runner 系列必须用公开夹具根（工件/trace/成绩仍全部合成，绝不读隐藏正文）。
+function synthBadRealFixture() {
+  const root = path.join(tmp, 'bench', 'fixture-bad');
+  const real = JSON.parse(fs.readFileSync(path.join(bRealFixtureRoot, 'manifest.json'), 'utf8'));
+  fs.mkdirSync(path.join(root, 'input', 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify(real, null, 2));
+  // 故意少放首个文件 → 逐文件校验不符 → BLOCKED(2)，与产物契约无关
+  for (const f of real.files.slice(1)) {
+    const dst = path.join(root, 'input', f.path);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(path.join(bRealFixtureRoot, 'input', f.path), dst);
+  }
+  return root;
+}
+
+test('bench-run: 合成夹具全链 → 0 PASS', () => {
+  const am = JSON.parse(fs.readFileSync(path.join(bArtifactRoot, 'manifest.json'), 'utf8'));
+  assert(am.files && am.files.some((f) => f.path === 'src/main.js'),
+    `artifact manifest files 缺 src/main.js: ${JSON.stringify(am.files && am.files.map((f) => f.path))}`);
+  const r = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', bRealFixtureRoot, '--artifact', bArtifactRoot,
+    '--mode', 'single', '--seed', String(B_SEED), '--out', path.join(tmp, 'bench', 'runs', 'ok')], B_CANARY_ENV);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-800)}`);
+  assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
+});
+
+test('bench-run: 夹具哈希不符 → 2 / 收件后改 trace → 1', () => {
+  const r = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', synthBadRealFixture(), '--artifact', bArtifactRoot,
+    '--mode', 'single', '--out', path.join(tmp, 'bench', 'runs', 'badfx')], B_CANARY_ENV);
+  eq(r.code, 2, `夹具哈希不符必须 BLOCKED，实际 ${r.code}`);
+  const tamper = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', bRealFixtureRoot, '--artifact', bArtifactRoot,
+    '--mode', 'single', '--out', path.join(tmp, 'bench', 'runs', 'tamp')],
+    { ...B_CANARY_ENV, BENCH_SELFTEST_TAMPER_TRACE: '1' });
+  eq(tamper.code, 1, `收件后改 trace 必须 FAIL，实际 ${tamper.code}`);
+});
+
+test('bench-run: 默认目录名清洗但 runId 原值保留 → 0', () => {
+  const cleaned = B_RUN_ID.replace(/:/g, '-');
+  const dir = path.join(HERE, '..', 'benchmark', 'runs', cleaned);
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 不存在即可 */ }
+  try {
+    const r = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', bRealFixtureRoot, '--artifact', bArtifactRoot,
+      '--mode', 'single', '--seed', String(B_SEED)], B_CANARY_ENV);
+    eq(r.code, 0, `expected PASS, got ${r.code}`);
+    assert(fs.existsSync(path.join(dir, 'record.json')), '默认目录 record.json 须落盘');
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8'));
+    eq(rec.runId, B_RUN_ID, 'record.runId 必须保留含冒号原值');
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
+});
+
+// bench-repeat 每个样本有独立 runId/seed，须配同 runId 的旁车 trace，否则 trace/成绩混跑 → FAIL。
+// --artifact 支持逗号分隔多产物，按 i % n 轮流取样，故造 3 份产物副本逐一对应。
+function benchCopyTree(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, ent.name), d = path.join(dst, ent.name);
+    if (ent.isDirectory()) benchCopyTree(s, d);
+    else fs.copyFileSync(s, d);
+  }
+}
+function repeatArtifacts() {
+  const dirs = [];
+  for (let i = 0; i < 3; i++) {
+    const seed = 42 + i;
+    const rid = makeRunId(seed, 1700000000000 + seed);
+    const d = path.join(tmp, 'bench', `repeat-artifact-${i}`);
+    benchCopyTree(bArtifactRoot, d);
+    const ev = { ...bEv, runId: rid };
+    fs.writeFileSync(path.join(d, 'trace.jsonl'),
+      JSON.stringify({ ...ev, prevHash: chainGenesis(rid, seed), lineHash: lineHashOf(ev) }) + '\n');
+    dirs.push(d);
+  }
+  return dirs;
+}
+
+test('bench-repeat: --n 3 → 0 PASS/stable', () => {
+  const r = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '3', '--fixture', bRealFixtureRoot,
+    '--artifact', repeatArtifacts().join(','), '--mode', 'single', '--seed-base', '42',
+    '--out', path.join(tmp, 'bench', 'repeat-ok.json')], B_CANARY_ENV);
+  eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-600)}`);
+  assert(r.json && r.json.verdict === 'PASS' && r.json.modeStability === 'stable', '须 PASS/stable');
+  assert(!['FAIL'].includes(r.json.verdict), '汇总 verdict 绝不含 FAIL');
+});
+
+test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {
+  const r = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '2', '--fixture', bRealFixtureRoot,
+    '--artifact', bArtifactRoot, '--mode', 'single'], B_CANARY_ENV);
+  eq(r.code, 3, `--n 2 必须 usage(3)，实际 ${r.code}`);
+  const missing = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '3', '--fixture', bRealFixtureRoot,
+    '--artifact', path.join(tmp, 'bench', 'no-such-artifact'), '--mode', 'single'], B_CANARY_ENV);
+  eq(missing.code, 2, `缺 artifact 必须 BLOCKED，实际 ${missing.code}`);
+  assert(missing.json && missing.json.verdict === 'BLOCKED', '汇总 verdict 须 BLOCKED');
+});
+
+// ---------- 补充反例：证明每个门禁「缺证据/坏输入」都不会被跳过当通过 ----------
+test('bench-fixture: --after 篡改 → 1 FAIL', () => {
+  const p = path.join(tmp, 'bench', 'fixture', 'input', 'src', 'rules.js');
+  const before = fs.readFileSync(p, 'utf8');
+  try {
+    fs.appendFileSync(p, '\n// polluted-after\n');
+    const r = benchRun('bench-fixture.mjs', ['--manifest', bFixtureManifest, '--dir', bFixtureDir, '--after']);
+    eq(r.code, 1, `运行后篡改必须 FAIL，实际 ${r.code}`);
+    assert(r.json && r.json.verdict === 'FAIL', '报告 verdict 须 FAIL');
+  } finally { fs.writeFileSync(p, before); }
+});
+
+test('bench-isolate: hidden-root 不可读 → 2 BLOCKED', () => {
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot,
+    '--hidden-root', path.join(tmp, 'bench', 'no-such-hidden')]);
+  eq(r.code, 2, `hidden-root 不可读必须 BLOCKED，实际 ${r.code}`);
+  assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
+});
+
+test('bench-score: traceLinkage 缺字段 → 2 BLOCKED', () => {
+  const rec = benchRecord(bCanonHash);
+  delete rec.traceLinkage.artifactMatched;
+  const r = benchRun('bench-score.mjs', ['--record', bw('score/badlink.json', rec)]);
+  eq(r.code, 2, `traceLinkage 缺字段必须 BLOCKED，实际 ${r.code}`);
+  assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
+  assert(r.json.checks.find((c) => c.id === 'trace-linkage').status === 'BLOCKED', 'trace-linkage 须判 BLOCKED');
+});
+
+function judgeArgsWithout(args, flag) {
+  const i = args.indexOf(flag);
+  assert(i >= 0, `judge 参数缺 ${flag}`);
+  return [...args.slice(0, i), ...args.slice(i + 2)];
+}
+
+test('bench-judge: 缺 --network-canary → 2 BLOCKED', () => {
+  const inp = benchJudgeInputs('judge-nocanary');
+  const args = judgeArgsWithout(judgeArgs(inp, path.join(tmp, 'bench', 'judge-nocanary', 'v.json')), '--network-canary');
+  const r = benchRun('bench-judge-b05.mjs', args);
+  eq(r.code, 2, `缺 canary 必须 BLOCKED，实际 ${r.code}`);
+  assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
+  assert(r.json.missingMaterials.some((s) => s.includes('network-canary')), 'missingMaterials 须含 network-canary');
+  assert(r.json.checks.find((c) => c.id === 'offline-canary').status === 'BLOCKED', 'offline-canary 须判 BLOCKED');
+});
+
+test('bench-judge: 缺 --isolation-result → 2 BLOCKED', () => {
+  const inp = benchJudgeInputs('judge-noiso');
+  const args = judgeArgsWithout(judgeArgs(inp, path.join(tmp, 'bench', 'judge-noiso', 'v.json')), '--isolation-result');
+  const r = benchRun('bench-judge-b05.mjs', args);
+  eq(r.code, 2, `缺 isolation 必须 BLOCKED，实际 ${r.code}`);
+  assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
+  assert(r.json.missingMaterials.some((s) => s.includes('isolation-result')), 'missingMaterials 须含 isolation-result');
+  assert(r.json.checks.find((c) => c.id === 'isolation').status === 'BLOCKED', 'isolation 须判 BLOCKED');
+});
+
+test('bench-falsify: 无参 usage → 3', () => {
+  const r = benchRun('bench-falsify-b05.mjs', []);
+  eq(r.code, 3, `缺必填参数必须 usage(3)，实际 ${r.code}`);
+});
+
+test('docs: studio-benchmark B05 状态须诚实（不宣称已验收）', () => {
+  const doc = fs.readFileSync(path.join(HERE, '..', 'references', 'studio-benchmark.md'), 'utf8');
+  assert(doc.includes('NOT_EXECUTABLE'), '必须保留未实现项诚实标注');
+  assert(/启用门槛/.test(doc) && /QA/.test(doc), '须写明 QA 复跑门槛');
+  assert(!/B05\s*已(验收|签发)/.test(doc), '不得宣称 B05 已验收/已签发');
 });
 
 // ---------- documentation contracts ----------
