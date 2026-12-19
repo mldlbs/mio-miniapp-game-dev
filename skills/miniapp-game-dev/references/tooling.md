@@ -135,6 +135,9 @@ node scripts/workline-lock.mjs status
 
 ## 5. 自测（负测是硬要求）
 
+**CI 接线**：`.github/workflows/expert-pack-selftest.yml` 在涉及 `skills/miniapp-game-dev/**` 的 Pull Request 与 `main` 推送时，使用 Node 20 执行 `node scripts/selftest.mjs`；该工作流只负责可重复的脚本回归，不替代真机、视觉体验或 QA 独立验收。
+
+
 ```bash
 node scripts/selftest.mjs   # 期望 50/50 passed
 ```
