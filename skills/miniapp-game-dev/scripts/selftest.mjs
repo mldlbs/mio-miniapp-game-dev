@@ -1146,6 +1146,15 @@ bw('hidden/mutants/pool/M-01.json', {
   ops: [{ op: 'replace', find: 'count >= bulkThreshold', repl: 'count > bulkThreshold' }],
   expectFailCase: 'DEFECT-TRIGGER-01', expected: 'FAIL',
 });
+const bJudgeHiddenManifest = bw('hidden/judge-manifest.json', {
+  schemaVersion: 'bench.hidden/1', version: 1, taskId: 'B05', createdAt: '2026-12-19T00:00:00Z',
+  owner: 'studio-qa', fixtureBundle: bFixtureBundle, thresholds: { repeatN: 3 },
+  cases: [{ id: 'DEFECT-TRIGGER-01', kind: 'defect-trigger', cmd: 'node hidden/cases/trigger-01.mjs',
+    expectBefore: 'FAIL', expectAfter: 'PASS', timeoutMs: 5000, sha256: bCaseHash }],
+  mutants: [{ id: 'M-01', kind: 'revert-fix', target: 'src/economy.js',
+    patchRef: 'pool/M-01.json', expectFailCase: 'DEFECT-TRIGGER-01' }],
+  bundleSha256: '0'.repeat(64),
+});
 const bHiddenManifest = path.join(tmp, 'bench', 'hidden', 'manifest.json');
 const bFixtureManifest = path.join(tmp, 'bench', 'fixture', 'manifest.json');
 const bArtifactRoot = path.join(tmp, 'bench', 'artifact');
@@ -1262,7 +1271,7 @@ function benchJudgeInputs(tag, { survived = 0, cheat = false, canaryBlocked = tr
   };
 }
 function judgeArgs(inp, out) {
-  return ['--fixture-manifest', bFixtureManifest, '--hidden-manifest', bHiddenManifest,
+  return ['--fixture-manifest', bFixtureManifest, '--hidden-manifest', bJudgeHiddenManifest,
     '--hidden-results', inp.hiddenResults, '--mutant-results', inp.mutantResults,
     '--baseline-red-seal', inp.baselineSeal, '--network-canary', inp.networkCanary,
     '--isolation-result', inp.isolationResult, '--out', out];
