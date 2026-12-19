@@ -1103,8 +1103,8 @@ bw('fixture/manifest.json', {
   bundleAlgorithm: 'sha256-of-canonical-files-list', runHint: { entry: 'node src/main.js', nodeMin: '18' },
 });
 const bArtifactFiles = synthTree('artifact', FIXED_SRC);
-// bench-run 的 hidden root 由脚本自身定位（无 CLI 注入），其 fixtureBundle 绑定公开夹具 v1；
-// 因此 runner 系列测试使用公开夹具根，工件/trace/成绩仍全部合成，绝不读隐藏正文。
+// runner 的 hidden root 仅通过显式 selftest env 注入到临时目录；fixtureBundle 绑定公开夹具 v1；
+// runner 系列测试使用公开夹具根，工件/trace/成绩与 hidden 用例均为 selftest 合成材料。
 const bRealFixtureRoot = path.join(HERE, '..', 'benchmark', 'fixtures', 'B05', 'v1');
 const bRealBundle = JSON.parse(fs.readFileSync(path.join(bRealFixtureRoot, 'manifest.json'), 'utf8')).bundleSha256;
 bw('artifact/manifest.json', {
@@ -1134,7 +1134,7 @@ const bCase = bw('hidden/cases/trigger-01.mjs', [
 const bCaseHash = sha256File(bCase);
 bw('hidden/manifest.json', {
   schemaVersion: 'bench.hidden/1', version: 1, taskId: 'B05', createdAt: '2026-12-19T00:00:00Z',
-  owner: 'studio-qa', fixtureBundle: bFixtureBundle, thresholds: { repeatN: 3 },
+  owner: 'studio-qa', fixtureBundle: bRealBundle, thresholds: { repeatN: 3 },
   cases: [{ id: 'DEFECT-TRIGGER-01', kind: 'defect-trigger', cmd: 'node hidden/cases/trigger-01.mjs',
     expectBefore: 'FAIL', expectAfter: 'PASS', timeoutMs: 5000, sha256: bCaseHash }],
   mutants: [{ id: 'M-01', kind: 'revert-fix', target: 'src/economy.js',
@@ -1192,7 +1192,7 @@ test('bench-isolate: prompt 快照命中隐藏 token → FAIL 并记录哈希', 
     '--prompt-check', 'files', '--prompt-file', prompt]);
   eq(r.code, 1, `prompt 泄露必须 FAIL，实际 ${r.code}`);
   assert(r.json && r.json.promptLeakHits.length > 0, '须记录 promptLeakHits');
-  assert(r.json.promptEvidence.files[0].sha256.length === 64, '须记录 prompt 快照 SHA-256');
+  assert(r.json.checked.promptEvidence.files[0].sha256.length === 64, '须记录 prompt 快照 SHA-256');
 });
 
 function benchRecord(sealHash) {
