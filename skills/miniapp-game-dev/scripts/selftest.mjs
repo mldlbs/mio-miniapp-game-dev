@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { encodePNG, decodePNG } from './lib/png.mjs';
 import { compareProbes } from './lib/skeleton.mjs';
 import {
-  canonicalBundle, sha256File, sha256Bytes, canonicalLineBytes, lineHashOf, chainGenesis, makeRunId,
+  canonicalBundle, sha256File, sha256Bytes, canonicalLineBytes, lineHashOf, chainGenesis, makeRunId, seededPRNG,
 } from './lib/bench.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1379,8 +1379,15 @@ function benchCopyTree(src, dst) {
 }
 function repeatArtifacts() {
   const dirs = [];
+  const rng = seededPRNG(42);
+  const seeds = [];
+  const seen = new Set();
+  while (seeds.length < 50) {
+    const candidate = Math.floor(rng() * 0x100000000);
+    if (!seen.has(candidate)) { seen.add(candidate); seeds.push(candidate); }
+  }
   for (let i = 0; i < 3; i++) {
-    const seed = 42 + i;
+    const seed = seeds[i];
     const rid = makeRunId(seed, 1700000000000 + seed);
     const d = path.join(tmp, 'bench', `repeat-artifact-${i}`);
     benchCopyTree(bArtifactRoot, d);
