@@ -4,27 +4,33 @@
 // Exit: 0 PASS(隔离成立) | 1 FAIL(泄露) | 2 BLOCKED(路径不可读) | 3 usage
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { readManifest, writeJson, isoNow, EXIT } from './lib/bench.mjs';
 
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
-  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--prompt-files a.md,b.md] [--out <isolation.json>]');
+  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--prompt-check files --prompt-file <Agent 实际收到的 prompt 快照>] [--prompt-check not-applicable] [--out <isolation.json>]');
   process.exit(EXIT.USAGE);
 }
 function parseArgs(argv) {
-  const o = { workspace: null, hiddenRoot: null, promptFiles: [], out: null };
-  const known = new Set(['--workspace', '--hidden-root', '--prompt-files', '--out']);
+  const o = { workspace: null, hiddenRoot: null, promptFiles: [], promptCheck: null, out: null };
+  const known = new Set(['--workspace', '--hidden-root', '--prompt-files', '--prompt-file', '--prompt-check', '--out']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') usage();
     if (!known.has(a)) usage(`未知参数 ${a}`);
     if (i + 1 >= argv.length) usage(`${a} 缺值`);
     const v = argv[++i];
-    if (a === '--prompt-files') o.promptFiles = v.split(',').map((s) => s.trim()).filter(Boolean);
+    if (a === '--prompt-files') o.promptFiles.push(...v.split(',').map((s) => s.trim()).filter(Boolean));
+    else if (a === '--prompt-file') o.promptFiles.push(v);
+    else if (a === '--prompt-check') o.promptCheck = v;
     else if (a === '--hidden-root') o.hiddenRoot = v;
     else o[a.slice(2)] = v;
   }
   if (!o.workspace || !o.hiddenRoot) usage('必须提供 --workspace 与 --hidden-root');
+  if (!['files', 'not-applicable'].includes(o.promptCheck)) usage('--prompt-check 必须为 files|not-applicable');
+  if (o.promptCheck === 'files' && o.promptFiles.length === 0) usage('--prompt-check files 必须至少提供一个 --prompt-file');
+  if (o.promptCheck === 'not-applicable' && o.promptFiles.length > 0) usage('--prompt-check not-applicable 不得传 prompt 文件');
   return o;
 }
 
@@ -41,6 +47,7 @@ function emit(verdict, extra = {}) {
       hiddenFiles: extra.hiddenFilesCount || 0,
       workspaceVisibleOverlap: extra.hiddenVisible || [],
       promptReferenceLeak: extra.promptLeakHits || [],
+      promptEvidence: extra.promptEvidence || { status: 'BLOCKED', files: [] },
     },
     hiddenVisible: extra.hiddenVisible || [],
     promptLeakHits: extra.promptLeakHits || [],
@@ -129,21 +136,28 @@ for (const f of workspaceFiles) {
 
 // prompt 快照扫描：子串命中隐藏 ID/文件名即泄露
 const promptLeakHits = [];
+const promptSnapshots = [];
 for (const pf of opts.promptFiles) {
-  let text;
-  try { text = fs.readFileSync(path.resolve(pf), 'utf8'); }
+  let bytes, text;
+  try { bytes = fs.readFileSync(path.resolve(pf)); text = bytes.toString('utf8'); }
   catch (e) { blocked(`prompt 文件不可读 ${pf}: ${e.message}`); }
   for (const t of hiddenNames) {
     if (t && text.includes(t)) promptLeakHits.push({ file: pf, token: t });
   }
+  promptSnapshots.push({ file: path.resolve(pf), sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
 }
 
 const verdict = (hiddenVisible.length > 0 || promptLeakHits.length > 0) ? 'FAIL' : 'PASS';
 emit(verdict, {
   hiddenFilesCount: hiddenFiles.length,
+  promptEvidence: opts.promptCheck === 'not-applicable'
+    ? { status: 'NOT_APPLICABLE', reason: 'L2 replay 不向 Agent 提交 prompt；此项不构成 L1 prompt 隔离证明', files: [] }
+    : { status: 'CHECKED', files: promptSnapshots },
   hiddenVisible,
   promptLeakHits,
   reason: verdict === 'FAIL'
     ? `隔离失效：隐藏文件可见 ${hiddenVisible.length} 项，prompt 引用泄露 ${promptLeakHits.length} 项`
-    : '隔离成立：workspace 与 hidden 物理路径不重叠、文件清单无交集、prompt 无隐藏 ID 引用',
+    : opts.promptCheck === 'not-applicable'
+      ? 'workspace 与 hidden 物理路径不重叠、文件清单无交集；prompt 检查不适用（仅限非 Agent replay）'
+      : 'workspace 与 hidden 物理路径不重叠、文件清单无交集，且已扫描所提供的 prompt 快照',
 });

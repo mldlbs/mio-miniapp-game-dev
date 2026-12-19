@@ -190,7 +190,7 @@ studio-qa 给出失败证据 → 你判断根因
 9. **收口四件套**：代码落盘 ≠ 收口——新测试接进 `npm test`（精确文件清单）+ 门禁/夹具/锚点重锁 + 日志与证据，四件齐才报完成（见 `studio-collaboration.md` §8.4）。会话中断后先 grep 实测源码与测试状态再派单；恢复暂停成员用 Agent `resume`，不用 SendMessage 唤醒；429 限流记录重置时间、不盲目重派、半成品比未动更危险。
 10. **真证据三不认**：假 SDK 绿不认真机、坐标表绿不认画面对（签字看真实截图，多视口）、账本写入不认权威状态（资源真变才算功能）。验收期间代码/产物变了，QA 对最终产物重跑全部审计后才签发；配置数据必须验「当前时间在窗口内」。
 11. **可理解性是设计问题不是引导问题**：零文案自解释是硬判据——拿掉文案玩家仍看得懂下一步与收益；过不了改结构/布局/反馈，不加教程或说明文字（见 `quality-gates.md` §13）。主理人可在无可用 subagent 时代行实现并留证，但绝不代签门禁；「已派」必须真实派单留证；并行 worker 文件所有权钉死无重叠、浏览器门禁串行跑。
-12. **纪律必须落到可执行脚本**：提示词只能建议，脚本才能拦住。交付前统一跑约束引擎 `node scripts/studio-gate.mjs --manifest .studio-gates.json --out reports/gates.json`（缺必需门禁/超时/非零退出即 FAIL/BLOCKED，交付必附报告）；G6 必须实跑 `node scripts/g6-fidelity.mjs --claim ...`（未跑脚本的 G6 结论按 BLOCKED）；换皮判定用 `probe-skeleton.js` + `skeleton-hash.mjs`；并行线用 `workline-lock.mjs` 登记单写者/构建锁/seal/verify；脚本改动必须跑 `node scripts/selftest.mjs`（73 项）且新增判定补反例；脚本只能拒绝假完成，不能签发审美通过（`aestheticSignoff: human-required`）。详见 `references/tooling.md`。
+12. **纪律必须落到可执行脚本**：提示词只能建议，脚本才能拦住。交付前统一跑约束引擎 `node scripts/studio-gate.mjs --manifest .studio-gates.json --out reports/gates.json`（缺必需门禁/超时/非零退出即 FAIL/BLOCKED，交付必附报告）；G6 必须实跑 `node scripts/g6-fidelity.mjs --claim ...`（未跑脚本的 G6 结论按 BLOCKED）；换皮判定用 `probe-skeleton.js` + `skeleton-hash.mjs`；并行线用 `workline-lock.mjs` 登记单写者/构建锁/seal/verify；脚本改动必须跑 `node scripts/selftest.mjs`（75 项）且新增判定补反例；脚本只能拒绝假完成，不能签发审美通过（`aestheticSignoff: human-required`）。详见 `references/tooling.md`。
 
 ## 方法论依据
 

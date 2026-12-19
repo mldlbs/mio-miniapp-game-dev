@@ -16,7 +16,10 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH_ROOT = path.resolve(HERE, '..', 'benchmark');
-const HIDDEN_ROOT = path.join(BENCH_ROOT, 'hidden', 'B05', 'v1');
+// Only the selftest harness may inject its synthetic hidden fixture; production always uses the QA-only root.
+const HIDDEN_ROOT = process.env.BENCH_SELFTEST_MODE === '1' && process.env.BENCH_SELFTEST_HIDDEN_ROOT
+  ? path.resolve(process.env.BENCH_SELFTEST_HIDDEN_ROOT)
+  : path.join(BENCH_ROOT, 'hidden', 'B05', 'v1');
 const canaryEvidenceRef = 'network-canary.json';
 
 class UsageError extends Error {}
@@ -29,12 +32,13 @@ function usage(msg) {
   console.error('selftest-only 负测钩子（仅显式 env 设置时改变行为；正常 replay 路径不受影响，不得作为正式评测开关）：');
   console.error('  BENCH_CANARY_HOST / BENCH_CANARY_PORT / BENCH_CANARY_TIMEOUT_MS（canary 探针目标与超时）');
   console.error('  BENCH_SELFTEST_TAMPER_TRACE=1（收件后改 trace 的负测注入）');
+  console.error('  BENCH_SELFTEST_MODE=1 + BENCH_SELFTEST_HIDDEN_ROOT（仅合成隐藏材料根，生产评测不得设置）');
   process.exit(EXIT.USAGE);
 }
 
 function parseArgs(argv) {
   const o = {
-    task: null, fixture: null, artifact: null, mode: null, baseline: null, layer: 'replay',
+    task: null, fixture: null, artifact: null, mode: null, baseline: null, layer: 'replay', promptFiles: [],
     networkAuthorized: false, networkNote: '', seed: 42, out: null, keepTemp: false,
   };
   const aliases = {
@@ -46,6 +50,11 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--help' || a === '-h') throw new UsageError('help');
     if (a === '--network-authorized') { o.networkAuthorized = true; continue; }
+    if (a === '--prompt-file') {
+      if (i + 1 >= argv.length) throw new UsageError('--prompt-file 缺值');
+      o.promptFiles.push(argv[++i]);
+      continue;
+    }
     if (a === '--keep-temp') { o.keepTemp = true; continue; }
     if (!(a in aliases)) throw new UsageError(`未知参数 ${a}`);
     if (i + 1 >= argv.length) throw new UsageError(`${a} 缺值`);
@@ -55,6 +64,8 @@ function parseArgs(argv) {
   if (o.task !== 'B05') throw new UsageError('本轮仅支持 --task B05');
   if (!['single', 'team'].includes(o.mode)) throw new UsageError('--mode 仅允许 single|team');
   if (!['replay', 'live'].includes(o.layer)) throw new UsageError('--layer 仅允许 replay|live');
+  if (o.layer === 'replay' && o.promptFiles.length) throw new UsageError('L2 replay 不接受 --prompt-file；prompt 检查标记为 not-applicable');
+  if (o.layer === 'live' && o.promptFiles.length === 0) throw new UsageError('L1 live 必须提供 Agent 实际收到的 prompt 快照：重复传入 --prompt-file');
   if (o.networkAuthorized && o.layer !== 'live') throw new UsageError('--network-authorized 仅允许 layer=live');
   if (o.networkNote && o.layer !== 'live') throw new UsageError('--network-note 仅允许 layer=live');
   if (!Number.isInteger(Number(o.seed))) throw new UsageError('--seed 必须是整数');
@@ -275,7 +286,11 @@ async function main() {
 
     // ⑥ bench-isolate 隔离检查（泄露 FAIL，检查器不可读 BLOCKED）
     const isoPath = path.join(runsDir, 'isolation.json');
-    const isoRun = spawnNode('bench-isolate.mjs', ['--workspace', artifactCopy, '--hidden-root', HIDDEN_ROOT, '--out', isoPath]);
+    const isoArgs = ['--workspace', artifactCopy, '--hidden-root', HIDDEN_ROOT,
+      '--prompt-check', opts.layer === 'live' ? 'files' : 'not-applicable'];
+    for (const pf of opts.promptFiles) isoArgs.push('--prompt-file', path.resolve(pf));
+    isoArgs.push('--out', isoPath);
+    const isoRun = spawnNode('bench-isolate.mjs', isoArgs);
     ctx.isolation = readJsonSafe(isoPath);
     const isoVerdict = verdictOfExit(isoRun.code);
     say(`bench-isolate exit=${isoRun.code} verdict=${isoVerdict}`);

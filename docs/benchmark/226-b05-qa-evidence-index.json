@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "bench.qa-evidence-index/1",
+  "taskId": "B05",
+  "report": "225-b05-qa-signoff.md",
+  "status": "HISTORICAL_EVIDENCE_NOT_ARCHIVED",
+  "historicalClaims": {
+    "signoffVerdict": "LOCAL-PASS",
+    "reportedChecks": "5/5",
+    "reportedNegativeCases": "8/8",
+    "reportedMutationsCaught": "3/3",
+    "independentlyReproducibleFromRepository": false
+  },
+  "requiredForFutureSignoff": [
+    "qa-run.json",
+    "commands.json",
+    "results/*.json",
+    "stdout/*.txt",
+    "stderr/*.txt",
+    "artifact-sha256.json",
+    "runner-commit.json"
+  ],
+  "confidentiality": {
+    "hiddenCaseBodiesMustRemainPrivate": true,
+    "publishOnlyRedactedResultsAndHashes": true,
+    "restrictedArchiveRequired": true
+  },
+  "rule": "Do not convert a historical narrative claim into a reproducible pass unless the referenced evidence files exist and their hashes verify."
+}

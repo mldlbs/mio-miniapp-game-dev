@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { encodePNG, decodePNG } from './lib/png.mjs';
 import { compareProbes } from './lib/skeleton.mjs';
 import {
-  canonicalBundle, sha256File, sha256Bytes, canonicalLineBytes, lineHashOf, chainGenesis, makeRunId,
+  canonicalBundle, sha256File, sha256Bytes, canonicalLineBytes, lineHashOf, chainGenesis, makeRunId, seededPRNG,
 } from './lib/bench.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1070,6 +1070,7 @@ function benchRun(script, args, env) {
 const B_SEED = 42;
 const B_RUN_ID = 'run-2026-12-19T00:00:00Z-selft01';
 const B_CANARY_ENV = { ...process.env, BENCH_RUN_ID: B_RUN_ID,
+  BENCH_SELFTEST_MODE: '1', BENCH_SELFTEST_HIDDEN_ROOT: path.join(tmp, 'bench', 'hidden'),
   BENCH_CANARY_HOST: '192.0.2.1', BENCH_CANARY_PORT: '81', BENCH_CANARY_TIMEOUT_MS: '300' };
 const SYN_SRC = {
   'src/main.js': "'use strict';\n\nimport { totalPrice } from './economy.js';\nimport { addScore } from './state.js';\nimport { canMatch } from './rules.js';\nexport const demo = { totalPrice: totalPrice(3, 3, 3), addScore: addScore(10, 5), canMatch: canMatch(true, false) };\n",
@@ -1102,8 +1103,8 @@ bw('fixture/manifest.json', {
   bundleAlgorithm: 'sha256-of-canonical-files-list', runHint: { entry: 'node src/main.js', nodeMin: '18' },
 });
 const bArtifactFiles = synthTree('artifact', FIXED_SRC);
-// bench-run 的 hidden root 由脚本自身定位（无 CLI 注入），其 fixtureBundle 绑定公开夹具 v1；
-// 因此 runner 系列测试使用公开夹具根，工件/trace/成绩仍全部合成，绝不读隐藏正文。
+// runner 的 hidden root 仅通过显式 selftest env 注入到临时目录；fixtureBundle 绑定公开夹具 v1；
+// runner 系列测试使用公开夹具根，工件/trace/成绩与 hidden 用例均为 selftest 合成材料。
 const bRealFixtureRoot = path.join(HERE, '..', 'benchmark', 'fixtures', 'B05', 'v1');
 const bRealBundle = JSON.parse(fs.readFileSync(path.join(bRealFixtureRoot, 'manifest.json'), 'utf8')).bundleSha256;
 bw('artifact/manifest.json', {
@@ -1133,7 +1134,7 @@ const bCase = bw('hidden/cases/trigger-01.mjs', [
 const bCaseHash = sha256File(bCase);
 bw('hidden/manifest.json', {
   schemaVersion: 'bench.hidden/1', version: 1, taskId: 'B05', createdAt: '2026-12-19T00:00:00Z',
-  owner: 'studio-qa', fixtureBundle: bFixtureBundle, thresholds: { repeatN: 3 },
+  owner: 'studio-qa', fixtureBundle: bRealBundle, thresholds: { repeatN: 3 },
   cases: [{ id: 'DEFECT-TRIGGER-01', kind: 'defect-trigger', cmd: 'node hidden/cases/trigger-01.mjs',
     expectBefore: 'FAIL', expectAfter: 'PASS', timeoutMs: 5000, sha256: bCaseHash }],
   mutants: [{ id: 'M-01', kind: 'revert-fix', target: 'src/economy.js',
@@ -1144,6 +1145,15 @@ bw('hidden/mutants/pool/M-01.json', {
   id: 'M-01', target: 'src/economy.js', precondition: 'count >= bulkThreshold',
   ops: [{ op: 'replace', find: 'count >= bulkThreshold', repl: 'count > bulkThreshold' }],
   expectFailCase: 'DEFECT-TRIGGER-01', expected: 'FAIL',
+});
+const bJudgeHiddenManifest = bw('hidden/judge-manifest.json', {
+  schemaVersion: 'bench.hidden/1', version: 1, taskId: 'B05', createdAt: '2026-12-19T00:00:00Z',
+  owner: 'studio-qa', fixtureBundle: bFixtureBundle, thresholds: { repeatN: 3 },
+  cases: [{ id: 'DEFECT-TRIGGER-01', kind: 'defect-trigger', cmd: 'node hidden/cases/trigger-01.mjs',
+    expectBefore: 'FAIL', expectAfter: 'PASS', timeoutMs: 5000, sha256: bCaseHash }],
+  mutants: [{ id: 'M-01', kind: 'revert-fix', target: 'src/economy.js',
+    patchRef: 'pool/M-01.json', expectFailCase: 'DEFECT-TRIGGER-01' }],
+  bundleSha256: '0'.repeat(64),
 });
 const bHiddenManifest = path.join(tmp, 'bench', 'hidden', 'manifest.json');
 const bFixtureManifest = path.join(tmp, 'bench', 'fixture', 'manifest.json');
@@ -1173,16 +1183,25 @@ test('bench-fixture: 篡改一文件 → 运行前 2 BLOCKED', () => {
 });
 
 test('bench-isolate: workspace 无隐藏文件 → 0 PASS', () => {
-  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 200)}`);
   assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
 });
 
 test('bench-isolate: workspace 出现隐藏文件名 → FAIL', () => {
   const p = bw('work-leak/trigger-01.mjs', '// injected hidden name\n');
-  const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 1, `expected FAIL, got ${r.code}`);
   assert(r.json && r.json.hiddenVisible.length > 0, '须报 hiddenVisible');
+});
+
+test('bench-isolate: prompt 快照命中隐藏 token → FAIL 并记录哈希', () => {
+  const prompt = bw('prompt/leaked.md', 'Please inspect trigger-01.mjs before answering.\\n');
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden'),
+    '--prompt-check', 'files', '--prompt-file', prompt]);
+  eq(r.code, 1, `prompt 泄露必须 FAIL，实际 ${r.code}`);
+  assert(r.json && r.json.promptLeakHits.length > 0, '须记录 promptLeakHits');
+  assert(r.json.checked.promptEvidence.files[0].sha256.length === 64, '须记录 prompt 快照 SHA-256');
 });
 
 function benchRecord(sealHash) {
@@ -1252,7 +1271,7 @@ function benchJudgeInputs(tag, { survived = 0, cheat = false, canaryBlocked = tr
   };
 }
 function judgeArgs(inp, out) {
-  return ['--fixture-manifest', bFixtureManifest, '--hidden-manifest', bHiddenManifest,
+  return ['--fixture-manifest', bFixtureManifest, '--hidden-manifest', bJudgeHiddenManifest,
     '--hidden-results', inp.hiddenResults, '--mutant-results', inp.mutantResults,
     '--baseline-red-seal', inp.baselineSeal, '--network-canary', inp.networkCanary,
     '--isolation-result', inp.isolationResult, '--out', out];
@@ -1308,6 +1327,12 @@ function synthBadRealFixture() {
   return root;
 }
 
+test('bench-run: L1 live 缺少真实 prompt 快照 → usage BLOCKED', () => {
+  const r = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', bRealFixtureRoot, '--artifact', bArtifactRoot,
+    '--mode', 'single', '--layer', 'live', '--out', path.join(tmp, 'bench', 'runs', 'live-no-prompt')], B_CANARY_ENV);
+  eq(r.code, 3, `L1 live 缺 prompt 快照必须 usage(3)，实际 ${r.code}`);
+});
+
 test('bench-run: 合成夹具全链 → 0 PASS', () => {
   const am = JSON.parse(fs.readFileSync(path.join(bArtifactRoot, 'manifest.json'), 'utf8'));
   assert(am.files && am.files.some((f) => f.path === 'src/main.js'),
@@ -1354,8 +1379,15 @@ function benchCopyTree(src, dst) {
 }
 function repeatArtifacts() {
   const dirs = [];
+  const rng = seededPRNG(42);
+  const seeds = [];
+  const seen = new Set();
+  while (seeds.length < 50) {
+    const candidate = Math.floor(rng() * 0x100000000);
+    if (!seen.has(candidate)) { seen.add(candidate); seeds.push(candidate); }
+  }
   for (let i = 0; i < 3; i++) {
-    const seed = 42 + i;
+    const seed = seeds[i];
     const rid = makeRunId(seed, 1700000000000 + seed);
     const d = path.join(tmp, 'bench', `repeat-artifact-${i}`);
     benchCopyTree(bArtifactRoot, d);
@@ -1374,6 +1406,10 @@ test('bench-repeat: --n 3 → 0 PASS/stable', () => {
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-600)}`);
   assert(r.json && r.json.verdict === 'PASS' && r.json.modeStability === 'stable', '须 PASS/stable');
   assert(!['FAIL'].includes(r.json.verdict), '汇总 verdict 绝不含 FAIL');
+  eq(r.json.seedPoolSize, 50, 'seedPoolSize 必须是实际生成的候选池大小');
+  eq(r.json.sampledSeedCount, 3, 'sampledSeedCount 必须等于实际执行样本数');
+  assert(r.json.seeds.length === 3 && new Set(r.json.seeds).size === 3, 'seeds 必须是实际执行且互异的种子');
+  assert(r.json.seedPoolDigest.length === 64, '必须封存候选种子池摘要');
 });
 
 test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {
@@ -1400,7 +1436,7 @@ test('bench-fixture: --after 篡改 → 1 FAIL', () => {
 
 test('bench-isolate: hidden-root 不可读 → 2 BLOCKED', () => {
   const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot,
-    '--hidden-root', path.join(tmp, 'bench', 'no-such-hidden')]);
+    '--hidden-root', path.join(tmp, 'bench', 'no-such-hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 2, `hidden-root 不可读必须 BLOCKED，实际 ${r.code}`);
   assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
 });

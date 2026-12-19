@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EXIT, makeRunId, writeJson, isoNow } from './lib/bench.mjs';
+import { EXIT, makeRunId, seededPRNG, writeJson, isoNow, sha256Bytes } from './lib/bench.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH_ROOT = path.resolve(HERE, '..', 'benchmark');
-// D3：随机项种子组规模 ≥50；每次样本用 seed-base + i（ADR §3.6 字面口径）。
+// D3：确定性 PRNG 生成至少 50 个互异候选种子；本轮执行前 N 个，并分别报告 pool 与 sample 数。
 const SEED_POOL_SIZE = 50;
 // 固定基准时刻让 runId 可复现；runId 仍由 lib 的 makeRunId（内含 seededPRNG）生成，不自造随机。
 const DETERMINISTIC_TS = 1700000000000;
@@ -137,10 +137,19 @@ async function main() {
   }
 
   const samples = [];
+  const seedRng = seededPRNG(opts.seedBase);
+  const seedPool = [];
+  const seedSet = new Set();
+  const poolTarget = Math.max(SEED_POOL_SIZE, opts.n);
+  while (seedPool.length < poolTarget) {
+    const candidate = Math.floor(seedRng() * 0x100000000);
+    if (!seedSet.has(candidate)) { seedSet.add(candidate); seedPool.push(candidate); }
+  }
+  const seedPoolDigest = sha256Bytes(Buffer.from(JSON.stringify(seedPool), 'utf8'));
   const durations = [];
   let spawnBroken = false;
   for (let i = 0; i < opts.n; i++) {
-    const seed = opts.seedBase + i;           // ADR §3.6：seed-base + i
+    const seed = seedPool[i];                // ADR §3.6：从确定性生成的种子池取样
     const runId = makeRunId(seed, DETERMINISTIC_TS + seed);
     const artifact = opts.artifacts[i % opts.artifacts.length];
     // runId 含 ISO 冒号，Windows 文件系统不接受；仅对输出目录名做无损替换，报告里仍保留真实 runId。
@@ -184,7 +193,10 @@ async function main() {
     durationMs: { mean: round4(meanOf(durations)), variance: round4(varianceOf(durations)) },
     verdicts, failedSamples, modeStability, unstable, verdict,
     seeds: samples.map((s) => s.seed),
-    seedPoolSize: Math.max(SEED_POOL_SIZE, opts.n),
+    seedPoolSize: seedPool.length,
+    seedPoolStrategy: 'seededPRNG-uint32-v1',
+    seedPoolDigest,
+    sampledSeedCount: samples.length,
     samples,
     note: '本 verdict 表仅表重复性证据充分性；被测产物失败在 verdicts[]/failedSamples 体现，不产生判定器 FAIL；'
       + '与 J-DET（判定器确定性）严格分列；不代 QA 签发',
