@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "bench.fixture/1",
+  "version": 1,
+  "taskId": "B02",
+  "immutable": true,
+  "createdAt": "2026-12-19T16:00:00+08:00",
+  "files": [
+    {
+      "path": "package.json",
+      "sha256": "fe99ac173bfbf65a9c8ad02b6688ebf89ce2e0e42dc5b78b213202dd25239b4a",
+      "bytes": 89
+    },
+    {
+      "path": "src/affinity.js",
+      "sha256": "492a37b4caed3bab8d05a139f694463d8ecdf594c18899de1b2b5b7d0233b88f",
+      "bytes": 559
+    },
+    {
+      "path": "src/gift.js",
+      "sha256": "72d03343bdd11695056099f219d0392df9932be030abaa7edddc8018a2548984",
+      "bytes": 405
+    },
+    {
+      "path": "src/interaction.js",
+      "sha256": "08f059b916391b41b8b4cb3468ae5e23dbf83d574bb16024a5a2e816ad178262",
+      "bytes": 1711
+    },
+    {
+      "path": "src/main.js",
+      "sha256": "571c1f805582d12879bf736dd0446174de5026a26a1a0c38747a151fefc3ee68",
+      "bytes": 1007
+    },
+    {
+      "path": "src/mood.js",
+      "sha256": "ce5a9305fc0d27141ca32f2132600aabeaa50021a39c550f272236cc90164fbc",
+      "bytes": 617
+    },
+    {
+      "path": "src/save.js",
+      "sha256": "ec435013ff7a55f2b7b82d8396f61448f1e08bf3cf64df57ed66171f579a67f6",
+      "bytes": 966
+    },
+    {
+      "path": "src/state.js",
+      "sha256": "a1bdc51ccc08e61e4e52e91fff2128645e667fd21f76b6a8612d80e29e8dd1c0",
+      "bytes": 908
+    }
+  ],
+  "bundleSha256": "de18de25c6982521ecb9068846f9a2ba809472fb157d7c2891a5762705bc9463",
+  "bundleAlgorithm": "sha256-of-canonical-files-list",
+  "changelog": [
+    {
+      "version": 1,
+      "date": "2026-12-19T16:00:00+08:00",
+      "note": "初始基线（零依赖 Node ESM 角色互动系统，7 模块）"
+    }
+  ],
+  "runHint": {
+    "entry": "node src/main.js",
+    "nodeMin": "18"
+  }
+}

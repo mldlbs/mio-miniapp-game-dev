@@ -21,16 +21,17 @@ class UsageError extends Error {}
 
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
-  console.error('usage: node bench-repeat.mjs --task B05 --n 3 [--fixture <vN|path>] '
+  console.error('usage: node bench-repeat.mjs --task B05|B02 --n <n> [--fixture <vN|path>] '
     + '[--artifact <path>] [--artifact <path2>] --mode single|team [--seed-base 42] [--out <repeatReport.json>]');
   console.error('注：--artifact 可重复或以逗号分隔，用于多 artifact 体现模式稳定性；'
     + '继承 bench-run 的 selftest-only env 钩子，正式评测不得依赖这些钩子。');
+  console.error('B02 硬约束（227 §6）：--n>=50 且 seedPoolSize===seeds.length===n===samples.length；B05 仍为 --n>=3。');
   process.exit(EXIT.USAGE);
 }
 
 function parseArgs(argv) {
   const o = {
-    task: null, n: null, fixture: null, artifacts: [], mode: null, seedBase: 42, out: null,
+    task: 'B05', n: null, fixture: null, artifacts: [], mode: null, seedBase: 42, out: null,
   };
   const aliases = {
     '--task': 'task', '--n': 'n', '--fixture': 'fixture', '--mode': 'mode',
@@ -48,21 +49,23 @@ function parseArgs(argv) {
     if (i + 1 >= argv.length) throw new UsageError(`${a} 缺值`);
     o[aliases[a]] = argv[++i];
   }
-  for (const k of ['task', 'n', 'mode']) if (o[k] === null || o[k] === undefined || o[k] === '') throw new UsageError(`必须提供 --${k}`);
-  if (o.task !== 'B05') throw new UsageError('本轮仅支持 --task B05');
+  for (const k of ['n', 'mode']) if (o[k] === null || o[k] === undefined || o[k] === '') throw new UsageError(`必须提供 --${k}`);
+  if (!['B05', 'B02'].includes(o.task)) throw new UsageError('--task 仅允许 B05|B02');
   if (!['single', 'team'].includes(o.mode)) throw new UsageError('--mode 仅允许 single|team');
   const n = Number(o.n);
   // D3 硬下限：必须实核 --n < 3 → exit 3，不放宽、不自动补样本。
+  // 227 §6：B02 收紧为 --n>=50（用户阶段⑤硬下限），B05 仍为 >=3。
   if (!Number.isInteger(n)) throw new UsageError('--n 必须是整数');
-  if (n < 3) throw new UsageError(`--n 必须 >= 3（D3 硬下限），实际 ${n}`);
+  const minN = o.task === 'B02' ? 50 : 3;
+  if (n < minN) throw new UsageError(`--n 必须 >= ${minN}（${o.task} 硬下限），实际 ${n}`);
   o.n = n;
   if (!Number.isInteger(Number(o.seedBase))) throw new UsageError('--seed-base 必须是整数');
   o.seedBase = Number(o.seedBase);
   return o;
 }
 
-function resolveFixtureRoot(spec) {
-  if (/^v\d+$/.test(spec)) return path.join(BENCH_ROOT, 'fixtures', 'B05', spec);
+function resolveFixtureRoot(spec, task) {
+  if (/^v\d+$/.test(spec)) return path.join(BENCH_ROOT, 'fixtures', task, spec);
   return path.resolve(spec);
 }
 
@@ -111,7 +114,7 @@ async function main() {
   }
   function blocked(reason, extra = {}) {
     emit({
-      schemaVersion: 'bench.repeat/1', taskId: 'B05', mode: opts.mode, n: opts.n,
+      schemaVersion: 'bench.repeat/1', taskId: opts.task, mode: opts.mode, n: opts.n,
       passRate: 0, durationMs: { mean: 0, variance: 0 },
       verdicts: [], failedSamples: [], modeStability: 'unstable', unstable: true,
       verdict: 'BLOCKED', note: '样本不足或缺材料，重复性证据不充分；不代 QA 签发',
@@ -128,12 +131,12 @@ async function main() {
   }
   let fixtureSpec = opts.fixture;
   if (fixtureSpec) {
-    const root = resolveFixtureRoot(fixtureSpec);
+    const root = resolveFixtureRoot(fixtureSpec, opts.task);
     if (!fs.existsSync(path.join(root, 'manifest.json'))) blocked(`夹具 manifest 缺失: ${root}`);
   } else {
     // 默认使用包内 v1 夹具，保证 CLI 省略 --fixture 时仍可取样。
     fixtureSpec = 'v1';
-    if (!fs.existsSync(path.join(BENCH_ROOT, 'fixtures', 'B05', 'v1', 'manifest.json'))) blocked('默认夹具 v1 缺失');
+    if (!fs.existsSync(path.join(BENCH_ROOT, 'fixtures', opts.task, 'v1', 'manifest.json'))) blocked('默认夹具 v1 缺失');
   }
 
   const samples = [];
@@ -159,7 +162,7 @@ async function main() {
     const childEnv = { ...process.env, BENCH_RUN_ID: runId };
     // 继承调用方 env（含 selftest-only 钩子）；正式评测不设置这些钩子时行为不变。
     const r = spawnNode('bench-run.mjs', [
-      '--task', 'B05',
+      '--task', opts.task,
       '--fixture', fixtureSpec,
       '--artifact', path.resolve(artifact),
       '--mode', opts.mode,
@@ -187,17 +190,32 @@ async function main() {
   const hasBlocked = verdicts.includes('BLOCKED') || spawnBroken;
   const verdict = hasBlocked ? 'BLOCKED' : unstable ? 'UNSTABLE' : 'PASS';
 
+  const seeds = samples.map((s) => s.seed);
+  // 227 §6：B02 禁虚报——seedPoolSize === seeds.length === n === samples.length（实跑，不得「报50跑3」）。
+  // B05 沿用既有口径 Math.max(SEED_POOL_SIZE, n)，逐字段不变。
+  const seedPoolSize = opts.task === 'B02' ? seeds.length : Math.max(SEED_POOL_SIZE, opts.n);
+  const passRate = round4(passed / opts.n);
+  const verdictVariance = round4(varianceOf(verdicts.map((v) => (v === 'PASS' ? 1 : 0))));
   const report = {
-    schemaVersion: 'bench.repeat/1', taskId: 'B05', mode: opts.mode, n: opts.n,
-    passRate: round4(passed / opts.n),
+    schemaVersion: 'bench.repeat/1', taskId: opts.task, mode: opts.mode, n: opts.n,
+    passRate,
     durationMs: { mean: round4(meanOf(durations)), variance: round4(varianceOf(durations)) },
     verdicts, failedSamples, modeStability, unstable, verdict,
-    seeds: samples.map((s) => s.seed),
-    seedPoolSize: seedPool.length,
+    // 合并：远端 seedPool 采样溯源字段（B05 修正）+ 本地 B02 实跑字段，两者并集。
+    // B02 硬口径 seedPoolSize===seeds.length===n===samples.length；远端 seedPool.length 在
+    // B02(n>=50) 下 = max(50,n)=n，与本地 seeds.length 一致，故 seedPoolSize 用本地变量，
+    // 另外保留远端 seedPoolStrategy/seedPoolDigest/sampledSeedCount 作溯源。
+    seeds, seedPoolSize,
     seedPoolStrategy: 'seededPRNG-uint32-v1',
     seedPoolDigest,
     sampledSeedCount: samples.length,
     samples,
+    ...(opts.task === 'B02' ? {
+      // 227 §4.2：L2-replay 无真实 token 成本 → available=false 且数值必须 null（禁兜底 0）。
+      variance: verdictVariance,
+      tokenCost: { source: 'none', available: false, meanTokens: null, varianceTokens: null, meanCalls: null,
+        evidenceRefs: [], note: 'L2-replay 无 L1-live 调用，token 成本不可得（null，禁兜底 0）' },
+    } : {}),
     note: '本 verdict 表仅表重复性证据充分性；被测产物失败在 verdicts[]/failedSamples 体现，不产生判定器 FAIL；'
       + '与 J-DET（判定器确定性）严格分列；不代 QA 签发',
     generatedAt: isoNow(),

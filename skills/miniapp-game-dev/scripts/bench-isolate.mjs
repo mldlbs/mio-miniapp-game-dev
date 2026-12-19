@@ -9,12 +9,14 @@ import { readManifest, writeJson, isoNow, EXIT } from './lib/bench.mjs';
 
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
-  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--prompt-check files --prompt-file <Agent 实际收到的 prompt 快照>] [--prompt-check not-applicable] [--out <isolation.json>]');
+  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--task B05|B02] [--prompt-check files --prompt-file <Agent 实际收到的 prompt 快照>] [--prompt-check not-applicable] [--out <isolation.json>]');
+  console.error('--task 默认 B05（向后兼容）；B02 的 hidden samples/ 校准样本豁免 basename 检测（227 §5.3）。');
+  console.error('--prompt-check 必填：files（须配 --prompt-file）或 not-applicable（不得带 prompt 文件；仅限非 Agent replay）。');
   process.exit(EXIT.USAGE);
 }
 function parseArgs(argv) {
-  const o = { workspace: null, hiddenRoot: null, promptFiles: [], promptCheck: null, out: null };
-  const known = new Set(['--workspace', '--hidden-root', '--prompt-files', '--prompt-file', '--prompt-check', '--out']);
+  const o = { workspace: null, hiddenRoot: null, promptFiles: [], promptCheck: null, out: null, task: 'B05' };
+  const known = new Set(['--workspace', '--hidden-root', '--prompt-files', '--prompt-file', '--prompt-check', '--out', '--task']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') usage();
@@ -28,9 +30,12 @@ function parseArgs(argv) {
     else o[a.slice(2)] = v;
   }
   if (!o.workspace || !o.hiddenRoot) usage('必须提供 --workspace 与 --hidden-root');
+  // 远端 0d893f0 的 prompt 证据链必填校验（不允许跳过 prompt 检查假绿）。
   if (!['files', 'not-applicable'].includes(o.promptCheck)) usage('--prompt-check 必须为 files|not-applicable');
   if (o.promptCheck === 'files' && o.promptFiles.length === 0) usage('--prompt-check files 必须至少提供一个 --prompt-file');
   if (o.promptCheck === 'not-applicable' && o.promptFiles.length > 0) usage('--prompt-check not-applicable 不得传 prompt 文件');
+  // 本地 96244df 的 task 参数化（B02 samples 豁免），默认 B05 向后兼容。
+  if (!['B05', 'B02'].includes(o.task)) usage('--task 仅允许 B05|B02');
   return o;
 }
 
@@ -41,7 +46,7 @@ const hiddenRoot = path.resolve(opts.hiddenRoot);
 function emit(verdict, extra = {}) {
   const r = {
     schemaVersion: 'bench.isolation/1',
-    taskId: 'B05',
+    taskId: opts.task, // 227 §1.2：报告 taskId 取 --task；默认 B05 逐字段不变
     verdict,
     checked: {
       hiddenFiles: extra.hiddenFilesCount || 0,
@@ -106,9 +111,17 @@ try {
   blocked(`隐藏 manifest 不可读: ${e.message}`);
 }
 
+// hiddenFiles 收集：排除 manifest 与 samples/ 前缀下的文件。
+// 依据 227 §5.3/§5.4：hidden/B02/v1/samples/ 是 QA 独占的「正确/错误/未完成」三分类
+// 校准参考实现，按 T1 规格 226 §1.5 它们本就与公开产物模块同名（affinity.js/gift.js/...），
+// 用途是校准判定器「认得好也能抓得坏」，不进能力分、不与被测产物比对。故 samples/ 下的
+// 同名文件不是「产物泄露的隐藏指纹」，必须从 basename 检测中豁免，否则任何合规 B02 产物
+// 中同名的 src/affinity.js 都会被误判为泄露 → 恒 FAIL。只对 cases/、mutants/、defects/
+// 下的真实隐藏指纹做 rel/basename/token 检测。
+const isCalibrationSample = (rel) => rel.replace(/\\/g, '/').startsWith('samples/');
 let hiddenFiles, workspaceFiles;
 try {
-  hiddenFiles = listFiles(hiddenRoot).filter((f) => f.rel !== 'manifest.json');
+  hiddenFiles = listFiles(hiddenRoot).filter((f) => f.rel !== 'manifest.json' && !isCalibrationSample(f.rel));
   workspaceFiles = listFiles(workspace);
 } catch (e) {
   blocked(e.message);

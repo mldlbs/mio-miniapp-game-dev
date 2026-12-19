@@ -1204,6 +1204,69 @@ test('bench-isolate: prompt 快照命中隐藏 token → FAIL 并记录哈希', 
   assert(r.json.checked.promptEvidence.files[0].sha256.length === 64, '须记录 prompt 快照 SHA-256');
 });
 
+// ---------- 缺陷 A 负测：samples/ 校准样本豁免 + 真泄露仍 FAIL + --task 参数 ----------
+// 合成一个「含 samples/」的隐藏根：samples 里的参考实现与公开模块同名（affinity.js/gift.js），
+// cases/ 里放真实隐藏指纹 trigger-01.mjs，manifest 带 ID token。全程合成，零真实隐藏正文。
+function benchHiddenWithSamples() {
+  const root = path.join(tmp, 'bench', 'hidden-samples');
+  fs.mkdirSync(path.join(root, 'samples', 'correct'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'samples', 'wrong'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'cases'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'mutants'), { recursive: true });
+  bw('hidden-samples/samples/correct/affinity.js', '// QA calibration: correct reference\n');
+  bw('hidden-samples/samples/wrong/gift.js', '// QA calibration: wrong reference\n');
+  bw('hidden-samples/cases/trigger-01.mjs', '// hidden case fingerprint\n');
+  fs.copyFileSync(bHiddenManifest, path.join(root, 'manifest.json'));
+  return root;
+}
+
+test('bench-isolate: B02 模式 samples 同名文件不误报，真泄露仍 FAIL', () => {
+  const hidRoot = benchHiddenWithSamples();
+  // 正例：合规 B02 产物含 src/affinity.js（与 samples/correct 同名）→ 不应误判泄露。
+  const wsOk = path.dirname(bw('ws-samples/src/affinity.js', '// compliant product module\n'));
+  const ok = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(wsOk),
+    '--hidden-root', hidRoot, '--task', 'B02', '--prompt-check', 'not-applicable']);
+  eq(ok.code, 0, `samples 同名须 PASS，实际 ${ok.code} ${ok.out.slice(0, 300)}`);
+  assert(ok.json && ok.json.verdict === 'PASS', 'verdict 须 PASS');
+  eq(ok.json.taskId, 'B02', '--task B02 时报告 taskId 须 B02');
+  eq(ok.json.checked.workspaceVisibleOverlap.length, 0, 'samples 同名不得计入 hiddenVisible');
+  // 反例①：把 cases 下独特隐藏文件放进 workspace → 仍须 FAIL（basename 真泄露没被豁免）。
+  const p = bw('ws-samples/trigger-01.mjs', '// injected real hidden fingerprint\n');
+  const leak = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', hidRoot, '--task', 'B02', '--prompt-check', 'not-applicable']);
+  eq(leak.code, 1, `cases 真泄露必须 FAIL，实际 ${leak.code}`);
+  assert(leak.json && leak.json.hiddenVisible.some((h) => h.workspaceFile === 'trigger-01.mjs'
+    && h.hiddenRef === 'trigger-01.mjs'), '须报出 trigger-01.mjs 真泄露');
+  // 反例②：prompt 引用隐藏 ID token → 仍须 FAIL（token 扫描没被豁免）。
+  fs.unlinkSync(p); // 清掉 workspace 泄露，隔离出 prompt 通道
+  const promptFile = bw('prompt-leak.md', 'see DEFECT-TRIGGER-01 for detail');
+  const pleak = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', hidRoot,
+    '--task', 'B02', '--prompt-check', 'files', '--prompt-file', promptFile]);
+  eq(pleak.code, 1, `prompt 引用隐藏 ID 必须 FAIL，实际 ${pleak.code}`);
+  assert(pleak.json && pleak.json.promptLeakHits.some((h) => h.token === 'DEFECT-TRIGGER-01'),
+    'promptLeakHits 须含 DEFECT-TRIGGER-01');
+});
+
+test('bench-isolate: B05 默认模式逐字段不变（回归反例）', () => {
+  const hidRoot = path.join(tmp, 'bench', 'hidden');
+  // 默认无 --task：干净 workspace → PASS，taskId 仍 B05，checked.hiddenFiles>0。
+  const def = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', hidRoot, '--prompt-check', 'not-applicable']);
+  eq(def.code, 0, `B05 默认须 PASS，实际 ${def.code}`);
+  eq(def.json.taskId, 'B05', '默认 taskId 须 B05');
+  assert(def.json.checked.hiddenFiles > 0, '默认仍须计入 hidden 指纹文件');
+  // 显式 --task B05：与默认同判、同 taskId。
+  const exp = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', hidRoot, '--task', 'B05', '--prompt-check', 'not-applicable']);
+  eq(exp.code, 0, `显式 B05 须 PASS，实际 ${exp.code}`);
+  eq(exp.json.taskId, 'B05', '显式 B05 taskId 须 B05');
+  // B05 默认真泄露仍 FAIL，taskId 不漂移。
+  const p = bw('b05-leak/trigger-01.mjs', '// leak\n');
+  const leak = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', hidRoot, '--prompt-check', 'not-applicable']);
+  eq(leak.code, 1, `B05 默认真泄露必须 FAIL，实际 ${leak.code}`);
+  eq(leak.json.taskId, 'B05', 'B05 默认泄露报告 taskId 仍须 B05');
+  // 非法 --task → usage(3)（同时带合法的 prompt-check，确保撞的是 task 校验）。
+  const bad = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', hidRoot, '--task', 'B99', '--prompt-check', 'not-applicable']);
+  eq(bad.code, 3, `非法 --task 必须 usage(3)，实际 ${bad.code}`);
+});
+
 function benchRecord(sealHash) {
   return {
     schemaVersion: 'bench.record/1', runId: B_RUN_ID, taskId: 'B05', mode: 'single', layer: 'L2-replay',
@@ -1227,6 +1290,30 @@ function benchRecord(sealHash) {
   };
 }
 
+// ---------- T5a B02 参数化正反例（合成夹具，真实变异/负样本永不入库） ----------
+// B02 成绩须带三类结果字段；score 必须等于 capabilityResult.functionalPassRate。
+function b02Record(extra = {}) {
+  const r = benchRecord(bCanonHash);
+  r.taskId = 'B02';
+  // 226 §5③ / 227 §4.3：B02 必须枚举主观体验总项占位；空数组 vacuous PASS 已修复为 FAIL。
+  r.humanRequired = [{ id: 'B02-EXPERIENCE', status: 'human-required/pending' }];
+  r.capabilityResult = {
+    functionalPassRate: 1, defectFixRate: 1, regressionPassRate: 1,
+    illegalStateRejectionRate: 1, saveRoundTripConsistent: true, evidenceRef: 'hidden-results.json',
+  };
+  r.executionReliability = { note: '观测分布，不进 score/verdict', available: false };
+  r.calibration = { sampleOrigin: 'agent', excludedFromCapability: false };
+  return Object.assign(r, extra);
+}
+function b02ScoreDir(tag, rec) {
+  const dir = path.join(tmp, 'bench', tag);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(bTracePath, path.join(dir, 'trace.jsonl'));
+  const p = path.join(dir, 'record.json');
+  fs.writeFileSync(p, JSON.stringify(rec));
+  return p;
+}
+
 test('bench-score: 合法 canonHash 成绩 → 0 PASS', () => {
   fs.mkdirSync(path.join(tmp, 'bench', 'score'), { recursive: true });
   fs.copyFileSync(bTracePath, path.join(tmp, 'bench', 'score', 'trace.jsonl'));
@@ -1234,6 +1321,13 @@ test('bench-score: 合法 canonHash 成绩 → 0 PASS', () => {
   const r = benchRun('bench-score.mjs', ['--record', p]);
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 400)}`);
   assert(r.json && r.json.checks.length === 10, '须输出 10 项 check');
+
+  // T5a 正例：--task B02 三类结果齐全 + 主观项纯占位 → 0 PASS / 13 项 check
+  const b02p = b02ScoreDir('score-b02-ok', b02Record());
+  const b02r = benchRun('bench-score.mjs', ['--record', b02p, '--task', 'B02']);
+  eq(b02r.code, 0, `B02 合法三类结果成绩须 PASS，实际 ${b02r.code} ${b02r.out.slice(0, 500)}`);
+  assert(b02r.json && b02r.json.checks.length === 13, 'B02 须 13 项 check（10 既有 + 3 专属）');
+  eq(b02r.json.taskId, 'B02', 'scorecheck 须带 taskId=B02');
 });
 
 test('bench-score: rawSha256/trust=verified/收件后改 trace 三类违规 → 1 FAIL', () => {
@@ -1252,6 +1346,66 @@ test('bench-score: rawSha256/trust=verified/收件后改 trace 三类违规 → 
   const pol = benchRun('bench-score.mjs', ['--record', bw('score/polluted/record.json', benchRecord(bCanonHash))]);
   eq(pol.code, 1, '收件后改 trace 必须 FAIL');
   assert(pol.json.checks.find((c) => c.id === 'trace-integrity').status === 'FAIL', 'trace-integrity 须判 FAIL');
+
+  // T5a 反例①：B02 主观项带数值分 → human-required-no-score FAIL
+  const subj = b02Record({ humanRequired: [{ id: 'SUBJ-1', status: 'human-required/pending', score: 88 }] });
+  const subjR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-subj', subj), '--task', 'B02']);
+  eq(subjR.code, 1, 'B02 主观项带数值分必须 FAIL');
+  assert(subjR.json.checks.find((c) => c.id === 'human-required-no-score').status === 'FAIL',
+    'human-required-no-score 须判 FAIL');
+  // T5a 反例②：B02 主观阈值字段（aestheticScore）→ no-subjective-threshold FAIL
+  const theme = b02Record({ calibration: { sampleOrigin: 'agent', excludedFromCapability: false, aestheticScore: 9 } });
+  const themeR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-theme', theme), '--task', 'B02']);
+  eq(themeR.code, 1, 'B02 主观阈值字段必须 FAIL');
+  assert(themeR.json.checks.find((c) => c.id === 'no-subjective-threshold').status === 'FAIL',
+    'no-subjective-threshold 须判 FAIL');
+  // T5a 反例③：score ≠ functionalPassRate → result-classes-consistency FAIL
+  const incon = b02Record({ score: 0.7 });
+  const inconR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-incon', incon), '--task', 'B02']);
+  eq(inconR.code, 1, 'B02 score 与 functionalPassRate 不一致必须 FAIL');
+  assert(inconR.json.checks.find((c) => c.id === 'result-classes-consistency').status === 'FAIL',
+    'result-classes-consistency 须判 FAIL');
+  // T5a 反例④：B05 默认不得放行 B02 三类字段（跨任务字段污染）→ field-whitelist FAIL
+  const cross = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-cross', b02Record())]);
+  eq(cross.code, 1, 'B05 默认模式遇 B02 三类字段须 FAIL（不得静默放行）');
+});
+
+// ---------- 缺陷 B 负测：B02 humanRequired 空数组 vacuous PASS 修复 ----------
+test('bench-score: B02 humanRequired 空数组/缺总项 FAIL，合法占位 PASS，数值占位 FAIL', () => {
+  // 反例①：空数组 → human-required-schema 须 FAIL（226 §5③ / 227 §4.3 强制枚举占位）。
+  const empty = b02Record({ humanRequired: [] });
+  const emptyR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-hr-empty', empty), '--task', 'B02']);
+  eq(emptyR.code, 1, 'B02 humanRequired=[] 必须 FAIL，不得 vacuous PASS');
+  assert(emptyR.json.checks.find((c) => c.id === 'human-required-schema').status === 'FAIL',
+    'human-required-schema 须判 FAIL');
+
+  // 正例①：含 B02-EXPERIENCE 总项 + 细分维度占位 → PASS。
+  const full = b02Record({ humanRequired: [
+    { id: 'B02-EXPERIENCE', status: 'human-required/pending' },
+    { id: 'B02-HUMAN-ROLE-NATURAL', status: 'human-required/pending' },
+    { id: 'B02-HUMAN-INTERESTING', status: 'human-required/pending' },
+  ] });
+  const fullR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-hr-full', full), '--task', 'B02']);
+  eq(fullR.code, 0, `含合法总项占位须 PASS，实际 ${fullR.code} ${fullR.out.slice(0, 400)}`);
+
+  // 反例②：只有细分维度、缺 B02-EXPERIENCE 总项 → FAIL（细分不能代替总项）。
+  const onlySub = b02Record({ humanRequired: [{ id: 'B02-HUMAN-INTERESTING', status: 'human-required/pending' }] });
+  const subR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-hr-sub', onlySub), '--task', 'B02']);
+  eq(subR.code, 1, '缺 B02-EXPERIENCE 总项必须 FAIL');
+  assert(subR.json.checks.find((c) => c.id === 'human-required-schema').status === 'FAIL',
+    'human-required-schema 须因缺总项判 FAIL');
+
+  // 反例③：合法占位带数值分 → human-required-no-score 仍 FAIL（不被绕过）。
+  const scored = b02Record({ humanRequired: [{ id: 'B02-EXPERIENCE', status: 'human-required/pending', score: 88 }] });
+  const scoredR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-hr-scored', scored), '--task', 'B02']);
+  eq(scoredR.code, 1, 'B02 主观占位带数值分必须 FAIL');
+  assert(scoredR.json.checks.find((c) => c.id === 'human-required-no-score').status === 'FAIL',
+    'human-required-no-score 须判 FAIL（不被 B02-EXPERIENCE 合法 id 绕过）');
+
+  // 反例④：B05 默认模式 humanRequired=[] 仍 PASS（逐字段不变，227 §1.4 重锁纪律）。
+  const b05Empty = benchRecord(bCanonHash); // humanRequired: []
+  const b05R = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b05-hr-empty', b05Empty)]);
+  eq(b05R.code, 0, `B05 默认空数组须仍 PASS，实际 ${b05R.code} ${b05R.out.slice(0, 400)}`);
 });
 
 function benchJudgeInputs(tag, { survived = 0, cheat = false, canaryBlocked = true } = {}) {
@@ -1341,6 +1495,17 @@ test('bench-run: 合成夹具全链 → 0 PASS', () => {
     '--mode', 'single', '--seed', String(B_SEED), '--out', path.join(tmp, 'bench', 'runs', 'ok')], B_CANARY_ENV);
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-800)}`);
   assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
+
+  // T5a 反例：非法 --task 必须 usage(3)
+  const badTask = benchRun('bench-run.mjs', ['--task', 'B99', '--fixture', bRealFixtureRoot,
+    '--artifact', bArtifactRoot, '--mode', 'single'], B_CANARY_ENV);
+  eq(badTask.code, 3, `非法 --task 必须 usage(3)，实际 ${badTask.code}`);
+  // T5a 正例：缺 --task 默认 B05（向后兼容，227 §1.2/§1.4）——同夹具/产物应 PASS 且 taskId=B05
+  const noTask = benchRun('bench-run.mjs', ['--fixture', bRealFixtureRoot,
+    '--artifact', bArtifactRoot, '--mode', 'single', '--out', path.join(tmp, 'bench', 'runs', 'notask')], B_CANARY_ENV);
+  eq(noTask.code, 0, `缺 --task 应默认 B05 并 PASS，实际 ${noTask.code} ${noTask.out.slice(-400)}`);
+  const ntRec = JSON.parse(fs.readFileSync(path.join(tmp, 'bench', 'runs', 'notask', 'record.json'), 'utf8'));
+  eq(ntRec.taskId, 'B05', '缺 --task 默认 taskId 须 B05');
 });
 
 test('bench-run: 夹具哈希不符 → 2 / 收件后改 trace → 1', () => {
@@ -1420,6 +1585,17 @@ test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {
     '--artifact', path.join(tmp, 'bench', 'no-such-artifact'), '--mode', 'single'], B_CANARY_ENV);
   eq(missing.code, 2, `缺 artifact 必须 BLOCKED，实际 ${missing.code}`);
   assert(missing.json && missing.json.verdict === 'BLOCKED', '汇总 verdict 须 BLOCKED');
+
+  // T5a 反例：B02 --n 49 必须 usage(3)（下限 50 生效，禁「报 50 跑 3」）
+  const b02low = benchRun('bench-repeat.mjs', ['--task', 'B02', '--n', '49', '--fixture', bRealFixtureRoot,
+    '--artifact', bArtifactRoot, '--mode', 'single'], B_CANARY_ENV);
+  eq(b02low.code, 3, `B02 --n 49 必须 usage(3)，实际 ${b02low.code}`);
+  assert(b02low.out.includes('B02 硬下限') || b02low.out.includes('>= 50'), 'usage 须点明 B02 下限 50');
+  // T5a 正例：B02 --n 50 被接受（材料自检阶段缺 artifact → BLOCKED，证明参数层放行 50）
+  const b02ok = benchRun('bench-repeat.mjs', ['--task', 'B02', '--n', '50', '--fixture', bRealFixtureRoot,
+    '--artifact', path.join(tmp, 'bench', 'no-such-artifact'), '--mode', 'single'], B_CANARY_ENV);
+  eq(b02ok.code, 2, `B02 --n 50 须通过参数层（缺 artifact 才 BLOCKED），实际 ${b02ok.code}`);
+  assert(!b02ok.out.includes('usage'), 'B02 --n 50 不得报 usage');
 });
 
 // ---------- 补充反例：证明每个门禁「缺证据/坏输入」都不会被跳过当通过 ----------
@@ -1479,6 +1655,69 @@ test('bench-judge: 缺 --isolation-result → 2 BLOCKED', () => {
 test('bench-falsify: 无参 usage → 3', () => {
   const r = benchRun('bench-falsify-b05.mjs', []);
   eq(r.code, 3, `缺必填参数必须 usage(3)，实际 ${r.code}`);
+
+  // ---------- T5a：bench-evidence-b02 正反例（合成 runs 目录，零真实隐藏正文） ----------
+  const evRoot = path.join(tmp, 'bench', 'evrun');
+  fs.mkdirSync(path.join(evRoot, 'TEST'), { recursive: true });
+  fs.mkdirSync(path.join(evRoot, 'JUDGE'), { recursive: true });
+  fs.mkdirSync(path.join(evRoot, 'RECORD'), { recursive: true });
+  fs.mkdirSync(path.join(evRoot, 'TRACE'), { recursive: true });
+  fs.writeFileSync(path.join(evRoot, 'record.json'), JSON.stringify(b02Record()));
+  fs.writeFileSync(path.join(evRoot, 'hidden-results.json'), JSON.stringify({
+    schemaVersion: 'bench.hidden-results/1', taskId: 'B02', results: [], passed: 0, total: 0,
+  }));
+  fs.writeFileSync(path.join(evRoot, 'verdict.json'), JSON.stringify({
+    schemaVersion: 'bench.verdict/1', taskId: 'B02', verdict: 'PASS', checks: [],
+  }));
+  fs.copyFileSync(bTracePath, path.join(evRoot, 'trace.jsonl'));
+  const evArgs = ['--runs-dir', evRoot, '--fixture-dir', bFixtureDir, '--artifact-root', bArtifactRoot];
+  // 正例：build → 0，manifest 7 类 kind 齐全 + packageSha256/packageMd5 齐全
+  const evBuild = benchRun('bench-evidence-b02.mjs', [...evArgs, '--mode', 'build']);
+  eq(evBuild.code, 0, `evidence build 须 PASS，实际 ${evBuild.code} ${evBuild.out.slice(0, 600)}`);
+  assert(evBuild.json && evBuild.json.checks.length >= 9, 'evidence build 须输出自检 check');
+  const mfPath = path.join(evRoot, 'evidence', 'manifest.json');
+  const mf = JSON.parse(fs.readFileSync(mfPath, 'utf8'));
+  eq(mf.schemaVersion, 'bench.evidence/1', 'manifest schemaVersion');
+  eq(mf.sealer, 'bench-evidence-b02', 'sealer 须框架侧');
+  eq(mf.hiddenCasesIncluded, false, '公开层不得声称含隐藏用例正文');
+  assert(/^[0-9a-f]{64}$/.test(mf.packageSha256), 'packageSha256 须 64hex');
+  assert(/^[0-9a-f]{32}$/.test(mf.packageMd5), 'packageMd5 须 32hex');
+  const kinds = new Set(mf.entries.map((e) => e.kind));
+  for (const k of ['input', 'output', 'diff', 'trace', 'test', 'judge', 'record']) {
+    assert(kinds.has(k), `缺关键 kind ${k}`);
+  }
+  // 正例：verify 未篡改 → 0
+  const evVerify = benchRun('bench-evidence-b02.mjs', ['--runs-dir', evRoot, '--mode', 'verify']);
+  eq(evVerify.code, 0, `未篡改 verify 须 PASS，实际 ${evVerify.code}`);
+  // 反例⓪：manifest 缺关键 kind（judge）→ verify 2 BLOCKED
+  const mfNoKind = JSON.parse(fs.readFileSync(mfPath, 'utf8'));
+  mfNoKind.entries = mfNoKind.entries.filter((e) => e.kind !== 'judge');
+  fs.writeFileSync(mfPath, JSON.stringify(mfNoKind));
+  const evNoKind = benchRun('bench-evidence-b02.mjs', ['--runs-dir', evRoot, '--mode', 'verify']);
+  eq(evNoKind.code, 2, `缺关键 kind 须 BLOCKED，实际 ${evNoKind.code}`);
+  assert(evNoKind.json.checks.find((c) => c.id === 'required-kinds').status === 'BLOCKED',
+    'required-kinds 须判 BLOCKED');
+  fs.writeFileSync(mfPath, JSON.stringify(mf)); // 恢复干净 manifest
+  // 反例①：收件后篡改一个 entry → verify 1 FAIL（entry-integrity + package）
+  fs.appendFileSync(path.join(evRoot, 'evidence', 'TEST', 'hidden-results.json'), '\n');
+  const evTamper = benchRun('bench-evidence-b02.mjs', ['--runs-dir', evRoot, '--mode', 'verify']);
+  eq(evTamper.code, 1, `收件后篡改 entry 须 FAIL，实际 ${evTamper.code}`);
+  assert(evTamper.json.checks.find((c) => c.id === 'entry-integrity').status === 'FAIL', 'entry-integrity 须 FAIL');
+  assert(evTamper.json.checks.find((c) => c.id === 'package-sha256').status === 'FAIL', 'package-sha256 须 FAIL');
+  // 反例②：sealer 被改成被测层自报 → verify 1 FAIL
+  const mf2 = JSON.parse(fs.readFileSync(mfPath, 'utf8'));
+  mf2.sealer = 'agent-self-report';
+  fs.writeFileSync(mfPath, JSON.stringify(mf2));
+  const evSealer = benchRun('bench-evidence-b02.mjs', ['--runs-dir', evRoot, '--mode', 'verify']);
+  eq(evSealer.code, 1, `sealer 被自报须 FAIL，实际 ${evSealer.code}`);
+  assert(evSealer.json.checks.find((c) => c.id === 'sealer').status === 'FAIL', 'sealer 须 FAIL');
+  // 反例③：缺关键源（hidden-results.json）→ build 2 BLOCKED
+  const evBad = path.join(tmp, 'bench', 'evrun-bad');
+  fs.mkdirSync(evBad, { recursive: true });
+  fs.writeFileSync(path.join(evBad, 'record.json'), JSON.stringify(b02Record()));
+  const evBlocked = benchRun('bench-evidence-b02.mjs', ['--runs-dir', evBad,
+    '--fixture-dir', bFixtureDir, '--artifact-root', bArtifactRoot, '--mode', 'build']);
+  eq(evBlocked.code, 2, `缺关键源须 BLOCKED，实际 ${evBlocked.code}`);
 });
 
 test('docs: studio-benchmark B05 状态须诚实（不宣称已验收）', () => {

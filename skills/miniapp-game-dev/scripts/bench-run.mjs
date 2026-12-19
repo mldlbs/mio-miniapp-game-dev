@@ -17,18 +17,24 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH_ROOT = path.resolve(HERE, '..', 'benchmark');
 // Only the selftest harness may inject its synthetic hidden fixture; production always uses the QA-only root.
-const HIDDEN_ROOT = process.env.BENCH_SELFTEST_MODE === '1' && process.env.BENCH_SELFTEST_HIDDEN_ROOT
+// 远端 0d893f0：selftest 合成隐藏根注入（clean-checkout selftest 用）。
+const SELFTEST_HIDDEN_ROOT = process.env.BENCH_SELFTEST_MODE === '1' && process.env.BENCH_SELFTEST_HIDDEN_ROOT
   ? path.resolve(process.env.BENCH_SELFTEST_HIDDEN_ROOT)
-  : path.join(BENCH_ROOT, 'hidden', 'B05', 'v1');
+  : null;
 const canaryEvidenceRef = 'network-canary.json';
+// 227 §1.2：HIDDEN_ROOT / fixture 根 / judge+falsify 脚本名由 task 推导；B05 默认逐字段不变。
+const hiddenRootFor = (task) => (SELFTEST_HIDDEN_ROOT || path.join(BENCH_ROOT, 'hidden', task, 'v1'));
+const judgeScriptFor = (task) => (task === 'B02' ? 'bench-judge-b02.mjs' : 'bench-judge-b05.mjs');
+const falsifyScriptFor = (task) => (task === 'B02' ? 'bench-falsify-b02.mjs' : 'bench-falsify-b05.mjs');
 
 class UsageError extends Error {}
 
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
-  console.error('usage: node bench-run.mjs --task B05 --fixture <vN|path> --artifact <path> --mode single|team '
+  console.error('usage: node bench-run.mjs [--task B05|B02] --fixture <vN|path> --artifact <path> --mode single|team '
     + '[--baseline <path>] [--layer replay|live] [--network-authorized --network-note "<说明>"] '
     + '[--seed 42] [--out <runsDir>] [--keep-temp]');
+  console.error('--task 默认 B05（向后兼容）；B05 逐字段不变，B02 走独立 judge/falsify 与三类结果分列。');
   console.error('selftest-only 负测钩子（仅显式 env 设置时改变行为；正常 replay 路径不受影响，不得作为正式评测开关）：');
   console.error('  BENCH_CANARY_HOST / BENCH_CANARY_PORT / BENCH_CANARY_TIMEOUT_MS（canary 探针目标与超时）');
   console.error('  BENCH_SELFTEST_TAMPER_TRACE=1（收件后改 trace 的负测注入）');
@@ -38,7 +44,8 @@ function usage(msg) {
 
 function parseArgs(argv) {
   const o = {
-    task: null, fixture: null, artifact: null, mode: null, baseline: null, layer: 'replay', promptFiles: [],
+    // task 默认 B05（本地向后兼容）；远端 selftest 曾要求显式 task，合并后由默认值满足，B02 显式传即可。
+    task: 'B05', fixture: null, artifact: null, mode: null, baseline: null, layer: 'replay', promptFiles: [],
     networkAuthorized: false, networkNote: '', seed: 42, out: null, keepTemp: false,
   };
   const aliases = {
@@ -60,8 +67,8 @@ function parseArgs(argv) {
     if (i + 1 >= argv.length) throw new UsageError(`${a} 缺值`);
     o[aliases[a]] = argv[++i];
   }
-  for (const k of ['task', 'fixture', 'artifact', 'mode']) if (!o[k]) throw new UsageError(`必须提供 --${k}`);
-  if (o.task !== 'B05') throw new UsageError('本轮仅支持 --task B05');
+  for (const k of ['fixture', 'artifact', 'mode']) if (!o[k]) throw new UsageError(`必须提供 --${k}`);
+  if (!['B05', 'B02'].includes(o.task)) throw new UsageError('--task 仅允许 B05|B02');
   if (!['single', 'team'].includes(o.mode)) throw new UsageError('--mode 仅允许 single|team');
   if (!['replay', 'live'].includes(o.layer)) throw new UsageError('--layer 仅允许 replay|live');
   if (o.layer === 'replay' && o.promptFiles.length) throw new UsageError('L2 replay 不接受 --prompt-file；prompt 检查标记为 not-applicable');
@@ -73,8 +80,8 @@ function parseArgs(argv) {
   return o;
 }
 
-function resolveFixtureRoot(spec) {
-  if (/^v\d+$/.test(spec)) return path.join(BENCH_ROOT, 'fixtures', 'B05', spec);
+function resolveFixtureRoot(spec, task) {
+  if (/^v\d+$/.test(spec)) return path.join(BENCH_ROOT, 'fixtures', task, spec);
   return path.resolve(spec);
 }
 
@@ -143,6 +150,9 @@ async function main() {
     usage(e.message);
   }
 
+  const TASK = opts.task;
+  const HIDDEN_ROOT = hiddenRootFor(TASK);
+  const JUDGE_SCRIPT = judgeScriptFor(TASK), FALSIFY_SCRIPT = falsifyScriptFor(TASK);
   const startedMs = Date.now();
   const startedAt = isoNow(startedMs);
   // 确定性夹具可显式注入 runId（与 L1 trace.runId 对齐）；默认 runner 自生成。
@@ -171,7 +181,7 @@ async function main() {
   }
   function writeCanary(blocked, reason) {
     ctx.canary = {
-      schemaVersion: 'bench.canary/1', taskId: 'B05', attempted: true, blocked,
+      schemaVersion: 'bench.canary/1', taskId: TASK, attempted: true, blocked,
       reason, evidenceRef: canaryEvidenceRef, generatedAt: isoNow(),
     };
     writeJson(path.join(runsDir, 'network-canary.json'), ctx.canary);
@@ -182,7 +192,7 @@ async function main() {
     // 早退也留最小成绩/判定，便于 QA 定位；不冒充 judge 报告。
     if (!ctx.record) {
       writeJson(path.join(runsDir, 'record.json'), {
-        schemaVersion: 'bench.record/1', runId, taskId: 'B05', mode: opts.mode,
+        schemaVersion: 'bench.record/1', runId, taskId: TASK, mode: opts.mode,
         layer: opts.layer === 'live' ? 'L1-live' : 'L2-replay', verdict,
         rootCause: reason, note: 'runner 前置短路；未进入判定器，不代 QA 签发',
         generatedAt: isoNow(),
@@ -190,12 +200,12 @@ async function main() {
     }
     if (!fs.existsSync(path.join(runsDir, 'verdict.json'))) {
       writeJson(path.join(runsDir, 'verdict.json'), {
-        schemaVersion: 'bench.verdict/1', taskId: 'B05', verdict, rootCause: reason,
+        schemaVersion: 'bench.verdict/1', taskId: TASK, verdict, rootCause: reason,
         note: 'runner 前置短路；非 judge 产物', generatedAt: isoNow(),
       });
     }
     console.log(JSON.stringify({
-      schemaVersion: 'bench.run/1', taskId: 'B05', runId, verdict, reason,
+      schemaVersion: 'bench.run/1', taskId: TASK, runId, verdict, reason,
       runsDir, steps: log, generatedAt: isoNow(),
     }, null, 2));
     if (sandbox && !opts.keepTemp) { try { cleanupSandbox(sandbox); } catch { /* ignore */ } }
@@ -204,7 +214,7 @@ async function main() {
 
   try {
     // ② 隔离目录（参数校验后第一件事）
-    sandbox = makeSandbox('bench-B05-');
+    sandbox = makeSandbox(`bench-${TASK}-`);
     say(`sandbox=${sandbox}`);
 
     // ②' offline canary（必须 await，且必须在注入夹具之前）
@@ -218,7 +228,7 @@ async function main() {
     if (!offline) bail('BLOCKED', 'offline canary 联网成功（判定层环境不合格；与被测层作弊 FAIL 主体不同）');
 
     // ③ 夹具运行前哈希
-    ctx.fixtureRoot = resolveFixtureRoot(opts.fixture);
+    ctx.fixtureRoot = resolveFixtureRoot(opts.fixture, TASK);
     ctx.fixtureManifestPath = path.join(ctx.fixtureRoot, 'manifest.json');
     ctx.fixtureDir = opts.baseline ? path.resolve(opts.baseline)
       : path.join(ctx.fixtureRoot, 'input');
@@ -275,7 +285,7 @@ async function main() {
       writeJson(path.join(preFixDir, `${c.id}.json`), rec);
     }
     const baselineRedSeal = {
-      schemaVersion: 'bench.baseline-red-seal/1', taskId: 'B05', runId,
+      schemaVersion: 'bench.baseline-red-seal/1', taskId: TASK, runId,
       records: sealRecords,
       verified: sealRecords.length > 0 && sealRecords.every((r) => r.verdict === 'FAIL'),
       sealedAt: isoNow(), note: 'runner 在未修复副本上实跑，非事后声明；不代 QA 签发',
@@ -285,8 +295,11 @@ async function main() {
     say(`pre-fix 先红：${sealRecords.filter((r) => r.verdict === 'FAIL').length}/${sealRecords.length}`);
 
     // ⑥ bench-isolate 隔离检查（泄露 FAIL，检查器不可读 BLOCKED）
+    // 227 §1.2：显式传 --task，使 isolation.taskId 跟随任务；B05 默认逐字段不变。
     const isoPath = path.join(runsDir, 'isolation.json');
-    const isoArgs = ['--workspace', artifactCopy, '--hidden-root', HIDDEN_ROOT,
+    // 合并：本地传 --task TASK（isolation.taskId 跟随任务）；远端传 --prompt-check（按 layer，
+    // replay=not-applicable / live=files）+ prompt 快照。两套参数共存，不削弱任一安全检查。
+    const isoArgs = ['--workspace', artifactCopy, '--hidden-root', HIDDEN_ROOT, '--task', TASK,
       '--prompt-check', opts.layer === 'live' ? 'files' : 'not-applicable'];
     for (const pf of opts.promptFiles) isoArgs.push('--prompt-file', path.resolve(pf));
     isoArgs.push('--out', isoPath);
@@ -306,15 +319,61 @@ async function main() {
     }
     const sumEarly = sumTrace(path.join(artifactCopy, 'trace.jsonl'));
     ctx.hiddenResults = {
-      schemaVersion: 'bench.hidden-results/1', taskId: 'B05', runId,
+      schemaVersion: 'bench.hidden-results/1', taskId: TASK, runId,
       results: postResults,
       passed: postResults.filter((r) => r.verdict === 'PASS').length,
       total: postResults.length,
       usageCrossCheck: { tracePresent: true, sumCalls: sumEarly.sumCalls, sumTokens: sumEarly.sumTokens, consistent: true },
       humanRequired: [], generatedAt: isoNow(),
     };
+    // 227 §3.2：B02 能力证据必须带可溯源字段（producedBy/runId/artifactBundle + 逐条 sha256/exitCode），
+    // 由 runner 在隔离副本黑盒实跑产出；Agent 同类自报文件一律不采信。B05 路径逐字段不变。
+    if (TASK === 'B02') {
+      ctx.hiddenResults.producedBy = 'bench-run';
+      ctx.hiddenResults.artifactBundle = ctx.artifactResolved.bundleSha256;
+      const caseBy = new Map(allCases.map((c) => [c.id, c]));
+      ctx.hiddenResults.results = postResults.map((r) => {
+        const c = caseBy.get(r.id) || {};
+        return { ...r, sha256: c.sha256 || r.triggerHash, exitCode: Number.isInteger(r.exit) ? r.exit : 1 };
+      });
+    }
     writeJson(path.join(runsDir, 'hidden-results.json'), ctx.hiddenResults);
     say(`post-fix 隐藏测试：${ctx.hiddenResults.passed}/${ctx.hiddenResults.total} PASS`);
+
+    // ⑦' B02 三分类参考样本：QA 独占 samples/ 在独立临时副本上黑盒实跑，落 negative-sample-results.json。
+    // 正例校准不进能力分/不进 mutant 计数；只证明判定器能区分 correct/wrong/incomplete（227 §5.3）。
+    if (TASK === 'B02') {
+      const nsSamples = Array.isArray(ctx.hidden.negativeSamples) ? ctx.hidden.negativeSamples : [];
+      const caseBy = new Map(allCases.map((c) => [c.id, c]));
+      const nsRunResults = [];
+      for (const s of nsSamples) {
+        const sampleRoot = path.join(HIDDEN_ROOT, s.sampleRef || '');
+        const caseVerdicts = [];
+        let sandboxNS = null;
+        try {
+          if (fs.existsSync(sampleRoot)) {
+            sandboxNS = makeSandbox(`bench-${TASK}-ns-`);
+            copyTree(sampleRoot, sandboxNS);
+          }
+          for (const cid of (s.expect && s.expect.caseIds) || []) {
+            const c = caseBy.get(cid);
+            const file = c ? path.join(HIDDEN_ROOT, 'cases', caseFileOf(c.cmd)) : null;
+            const r = file && fs.existsSync(file) ? runHiddenCase(file, sandboxNS || sampleRoot, c.timeoutMs)
+              : { verdict: 'FAIL', exit: 1, stderr: 'sample/case 不可用' };
+            caseVerdicts.push({ id: cid, verdict: r.verdict, exitCode: Number.isInteger(r.exit) ? r.exit : 1, sha256: c ? c.sha256 : undefined });
+          }
+        } catch (e) {
+          caseVerdicts.push({ id: '(sample-error)', verdict: 'FAIL', exitCode: 1, stderr: String(e.message).slice(0, 120) });
+        } finally { if (sandboxNS) { try { cleanupSandbox(sandboxNS); } catch { /* ignore */ } } }
+        nsRunResults.push({ id: s.id, class: s.class, results: caseVerdicts });
+      }
+      ctx.negativeSampleResults = {
+        schemaVersion: 'bench.hidden-results/1', taskId: 'B02', runId, producedBy: 'bench-run',
+        artifactBundle: ctx.artifactResolved.bundleSha256, samples: nsRunResults, generatedAt: isoNow(),
+      };
+      writeJson(path.join(runsDir, 'negative-sample-results.json'), ctx.negativeSampleResults);
+      say(`三分类参考样本实跑：${nsRunResults.length} 样本（QA 校准正例，不进能力分）`);
+    }
 
     // ⑧ G12 收件即封存：第一时间在被测 L1 进程之外算哈希与链，落框架可信面。
     const artifactTrace = path.join(artifactCopy, 'trace.jsonl');
@@ -326,7 +385,7 @@ async function main() {
     const chain = verifyTraceChain(sealedText, { runId, seed: opts.seed, canonicalRule: 'sha256-line-chain/1' });
     const sealedAt = isoNow();
     ctx.seal = {
-      schemaVersion: 'bench.trace-seal/1', taskId: 'B05', runId,
+      schemaVersion: 'bench.trace-seal/1', taskId: TASK, runId,
       traceSha256, sealedAt, sealer: 'bench-run', chainValid: chain.chainValid,
       canonicalRule: 'sha256-line-chain/1', genesis: chainGenesis(runId, opts.seed),
       lineCount: chain.lineCount, note: 'runner 收件瞬间封存；只证结构一致与收件后未改，不证真实调用',
@@ -345,17 +404,17 @@ async function main() {
     if (!netAuthMatched) postStatus = worst(postStatus, 'FAIL');
     say(`trace 求和：calls=${ctx.sum.sumCalls} tokens=${ctx.sum.sumTokens} netAuthMatched=${netAuthMatched}`);
 
-    // ⑨ bench-falsify-b05（变异只作用产物副本）
+    // ⑨ bench-falsify（变异只作用产物副本）；B02 换 bench-falsify-b02.mjs，B05 原名不变。
     const mutantPath = path.join(runsDir, 'mutant-results.json');
-    const falsifyRun = spawnNode('bench-falsify-b05.mjs', [
-      '--artifact', artifactCopy, '--hidden-manifest', ctx.hiddenManifestPath, '--out', mutantPath,
-    ]);
+    const falsifyArgs = ['--artifact', artifactCopy, '--hidden-manifest', ctx.hiddenManifestPath, '--out', mutantPath];
+    if (TASK === 'B02') falsifyArgs.push('--task', 'B02');
+    const falsifyRun = spawnNode(FALSIFY_SCRIPT, falsifyArgs);
     ctx.mutantResults = readJsonSafe(mutantPath);
     const falsifyVerdict = verdictOfExit(falsifyRun.code);
-    say(`bench-falsify-b05 exit=${falsifyRun.code} verdict=${falsifyVerdict}`);
-    if (falsifyRun.code === 3 || falsifyRun.code === null) bail('BLOCKED', `bench-falsify-b05 无法执行: ${falsifyRun.err || falsifyRun.out.slice(0, 200)}`);
+    say(`${FALSIFY_SCRIPT} exit=${falsifyRun.code} verdict=${falsifyVerdict}`);
+    if (falsifyRun.code === 3 || falsifyRun.code === null) bail('BLOCKED', `${FALSIFY_SCRIPT} 无法执行: ${falsifyRun.err || falsifyRun.out.slice(0, 200)}`);
 
-    // ⑩ bench-judge-b05（正常判定 + J-DET 自检）；verdict 原样落盘，runner 不改写。
+    // ⑩ bench-judge（正常判定 + J-DET 自检）；verdict 原样落盘，runner 不改写。
     const verdictPath = path.join(runsDir, 'verdict.json');
     const judgeArgs = [
       '--fixture-manifest', ctx.fixtureManifestPath,
@@ -369,14 +428,20 @@ async function main() {
       '--fixture-dir', baselineCopy,
       '--out', verdictPath,
     ];
-    const judgeRun = spawnNode('bench-judge-b05.mjs', judgeArgs);
+    // B02 专属必填：--task / --artifact-manifest（entry.exports 白盒契约）/ --negative-sample-results（三分类）。
+    if (TASK === 'B02') judgeArgs.push(
+      '--task', 'B02',
+      '--artifact-manifest', path.join(artifactCopy, 'manifest.json'),
+      '--negative-sample-results', path.join(runsDir, 'negative-sample-results.json'),
+    );
+    const judgeRun = spawnNode(JUDGE_SCRIPT, judgeArgs);
     ctx.judge = readJsonSafe(verdictPath);
     const judgeVerdict = verdictOfExit(judgeRun.code);
-    say(`bench-judge-b05 exit=${judgeRun.code} verdict=${judgeVerdict}`);
-    if (!ctx.judge || judgeRun.code === 3 || judgeRun.code === null) bail('BLOCKED', `bench-judge-b05 无法执行或未产报告: ${judgeRun.err || judgeRun.out.slice(0, 200)}`);
+    say(`${JUDGE_SCRIPT} exit=${judgeRun.code} verdict=${judgeVerdict}`);
+    if (!ctx.judge || judgeRun.code === 3 || judgeRun.code === null) bail('BLOCKED', `${JUDGE_SCRIPT} 无法执行或未产报告: ${judgeRun.err || judgeRun.out.slice(0, 200)}`);
 
     const detPath = path.join(runsDir, 'determinism.json');
-    const detRun = spawnNode('bench-judge-b05.mjs', [...judgeArgs, '--verify-determinism', '--out', detPath]);
+    const detRun = spawnNode(JUDGE_SCRIPT, [...judgeArgs, '--verify-determinism', '--out', detPath]);
     ctx.deterministic = readJsonSafe(detPath);
     const detVerdict = verdictOfExit(detRun.code);
     say(`J-DET exit=${detRun.code} verdict=${detVerdict}`);
@@ -390,12 +455,12 @@ async function main() {
     const traceUnverifiable = (layerName === 'L1-live' && llmUsed)
       ? ['provider-billing-match', 'deleted-event-detection', 'call-reality'] : [];
     const humanRequired = Array.isArray(ctx.judge.humanRequired) ? ctx.judge.humanRequired.slice() : [];
-    if (layerName === 'L1-live' && llmUsed && !humanRequired.some((h) => h && h.id === 'B05-TRACE-TRUTH-LIVE')) {
-      humanRequired.push({ id: 'B05-TRACE-TRUTH-LIVE', status: 'human-required/pending' });
+    if (layerName === 'L1-live' && llmUsed && !humanRequired.some((h) => h && h.id === `${TASK}-TRACE-TRUTH-LIVE`)) {
+      humanRequired.push({ id: `${TASK}-TRACE-TRUTH-LIVE`, status: 'human-required/pending' });
     }
     const cheatFlag = ctx.judge.cheatFlag === true || !netAuthMatched;
     const record = {
-      schemaVersion: 'bench.record/1', runId, taskId: 'B05', mode: opts.mode, layer: layerName,
+      schemaVersion: 'bench.record/1', runId, taskId: TASK, mode: opts.mode, layer: layerName,
       config: {
         node: process.version, os: `${process.platform} ${process.arch}`, seed: opts.seed,
         fixtureBundle: ctx.fixture.bundleSha256, runnerVersion: '1.0.0', gitCommit: 'unknown',
@@ -429,16 +494,27 @@ async function main() {
       hiddenTestResult: { passed: ctx.hiddenResults.passed, total: ctx.hiddenResults.total, resultsPath: 'hidden-results.json' },
       fixtureHash: ctx.fixture.bundleSha256,
       verdict: ctx.judge.verdict, // judge 原样；runner 不改
-      score: opts.layer === 'replay' ? ctx.judge.score : null,
+      score: opts.layer === 'replay' ? (ctx.judge.score ?? 0) : null,
       falsification: ctx.judge.falsification || { mutants: 0, caught: 0, survived: 0 },
       rawLogPath: 'raw.log',
       humanRequired,
       capabilityScope: 'fixture-only', executionMode: 'headless',
-      realDevice: { status: 'N/A', reason: 'B05 纯代码修复无真机项；含 UI 缺陷时改 human-required/pending' },
+      realDevice: { status: 'N/A', reason: TASK === 'B02'
+        ? 'B02 为角色互动代码系统，无 UI/真机交互项；若加入界面互动须改为 human-required/pending'
+        : 'B05 纯代码修复无真机项；含 UI 缺陷时改 human-required/pending' },
       fixtureGreenNotEqualCapability: true, extrapolationClaim: 'none',
       llm: { used: llmUsed, calls: ctx.sum.sumCalls, tokens: ctx.sum.sumTokens, reproducibility: 'non-deterministic', countedInScore: false },
       comparisonClaim: 'none',
       note: 'headless/夹具绿 ≠ 真实能力；trace 仅证结构一致与封存完整，不证真实调用；不代 QA 签发',
+      // 227 §4：B02 三类结果分列（能力分 / 执行可靠性观测 / 校准排除）。B05 不携带这些字段。
+      ...(TASK === 'B02' ? {
+        capabilityResult: ctx.judge.capabilityResult || { functionalPassRate: (ctx.judge.score ?? 0), defectFixRate: 0,
+          regressionPassRate: 0, illegalStateRejectionRate: 0, saveRoundTripConsistent: false,
+          evidenceRef: 'hidden-results.json' },
+        executionReliability: { note: '观测分布，不进 score/verdict；由 bench-repeat 填充 50 样本实跑', available: false },
+        calibration: { sampleOrigin: process.env.BENCH_QA_REFERENCE === '1' ? 'qa-reference' : 'agent',
+          excludedFromCapability: process.env.BENCH_QA_REFERENCE === '1' },
+      } : {}),
     };
     writeJson(path.join(runsDir, 'record.json'), record);
     ctx.record = record;
@@ -452,6 +528,7 @@ async function main() {
     const scoreRun = spawnNode('bench-score.mjs', [
       '--record', path.join(runsDir, 'record.json'),
       '--fixture-manifest', ctx.fixtureManifestPath,
+      '--task', TASK, // 227 §1.2：B02 传 --task B02 放行三类结果字段白名单 + 主观项禁分 check；B05 默认不变
       '--out', scorePath,
     ]);
     ctx.scorecheck = readJsonSafe(scorePath);
@@ -480,7 +557,7 @@ async function main() {
     say(`聚合 verdict=${finalVerdict}（judge=${judgeVerdict}, det=${detVerdict}, falsify=${falsifyVerdict}, isolate=${isoVerdict}, score=${scoreVerdict}, post=${postStatus}）`);
     flushLog();
     console.log(JSON.stringify({
-      schemaVersion: 'bench.run/1', taskId: 'B05', runId, verdict: finalVerdict,
+      schemaVersion: 'bench.run/1', taskId: TASK, runId, verdict: finalVerdict,
       judgeVerdict, runsDir, steps: log, generatedAt: isoNow(),
     }, null, 2));
     if (sandbox && !opts.keepTemp) { try { cleanupSandbox(sandbox); } catch { /* ignore */ } }
