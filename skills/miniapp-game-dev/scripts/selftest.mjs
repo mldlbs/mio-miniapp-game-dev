@@ -1389,9 +1389,10 @@ test('bench-repeat: --n 3 → 0 PASS/stable', () => {
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-600)}`);
   assert(r.json && r.json.verdict === 'PASS' && r.json.modeStability === 'stable', '须 PASS/stable');
   assert(!['FAIL'].includes(r.json.verdict), '汇总 verdict 绝不含 FAIL');
-  eq(r.json.seedUniverseSize, 50, 'seedUniverseSize 表示可用种子空间，不是本轮执行次数');
-  eq(r.json.sampledSeedCount, 3, 'sampledSeedCount 必须等于实际样本数');
-  assert(!Object.hasOwn(r.json, 'seedPoolSize'), '不得把未抽取的 50 个种子伪报为已抽样');
+  eq(r.json.seedPoolSize, 50, 'seedPoolSize 必须是实际生成的候选池大小');
+  eq(r.json.sampledSeedCount, 3, 'sampledSeedCount 必须等于实际执行样本数');
+  assert(r.json.seeds.length === 3 && new Set(r.json.seeds).size === 3, 'seeds 必须是实际执行且互异的种子');
+  assert(r.json.seedPoolDigest.length === 64, '必须封存候选种子池摘要');
 });
 
 test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {

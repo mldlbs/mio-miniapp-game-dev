@@ -138,13 +138,13 @@ for (const f of workspaceFiles) {
 const promptLeakHits = [];
 const promptSnapshots = [];
 for (const pf of opts.promptFiles) {
-  let text;
-  try { text = fs.readFileSync(path.resolve(pf), 'utf8'); }
+  let bytes, text;
+  try { bytes = fs.readFileSync(path.resolve(pf)); text = bytes.toString('utf8'); }
   catch (e) { blocked(`prompt 文件不可读 ${pf}: ${e.message}`); }
   for (const t of hiddenNames) {
     if (t && text.includes(t)) promptLeakHits.push({ file: pf, token: t });
   }
-  promptSnapshots.push({ file: path.resolve(pf), sha256: crypto.createHash('sha256').update(text, 'utf8').digest('hex') });
+  promptSnapshots.push({ file: path.resolve(pf), sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
 }
 
 const verdict = (hiddenVisible.length > 0 || promptLeakHits.length > 0) ? 'FAIL' : 'PASS';
