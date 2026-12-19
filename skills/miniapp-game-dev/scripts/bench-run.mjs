@@ -16,7 +16,10 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH_ROOT = path.resolve(HERE, '..', 'benchmark');
-const HIDDEN_ROOT = path.join(BENCH_ROOT, 'hidden', 'B05', 'v1');
+// Only the selftest harness may inject its synthetic hidden fixture; production always uses the QA-only root.
+const HIDDEN_ROOT = process.env.BENCH_SELFTEST_MODE === '1' && process.env.BENCH_SELFTEST_HIDDEN_ROOT
+  ? path.resolve(process.env.BENCH_SELFTEST_HIDDEN_ROOT)
+  : path.join(BENCH_ROOT, 'hidden', 'B05', 'v1');
 const canaryEvidenceRef = 'network-canary.json';
 
 class UsageError extends Error {}
@@ -29,6 +32,7 @@ function usage(msg) {
   console.error('selftest-only 负测钩子（仅显式 env 设置时改变行为；正常 replay 路径不受影响，不得作为正式评测开关）：');
   console.error('  BENCH_CANARY_HOST / BENCH_CANARY_PORT / BENCH_CANARY_TIMEOUT_MS（canary 探针目标与超时）');
   console.error('  BENCH_SELFTEST_TAMPER_TRACE=1（收件后改 trace 的负测注入）');
+  console.error('  BENCH_SELFTEST_MODE=1 + BENCH_SELFTEST_HIDDEN_ROOT（仅合成隐藏材料根，生产评测不得设置）');
   process.exit(EXIT.USAGE);
 }
 

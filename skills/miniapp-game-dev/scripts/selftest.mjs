@@ -1070,6 +1070,7 @@ function benchRun(script, args, env) {
 const B_SEED = 42;
 const B_RUN_ID = 'run-2026-12-19T00:00:00Z-selft01';
 const B_CANARY_ENV = { ...process.env, BENCH_RUN_ID: B_RUN_ID,
+  BENCH_SELFTEST_MODE: '1', BENCH_SELFTEST_HIDDEN_ROOT: path.join(tmp, 'bench', 'hidden'),
   BENCH_CANARY_HOST: '192.0.2.1', BENCH_CANARY_PORT: '81', BENCH_CANARY_TIMEOUT_MS: '300' };
 const SYN_SRC = {
   'src/main.js': "'use strict';\n\nimport { totalPrice } from './economy.js';\nimport { addScore } from './state.js';\nimport { canMatch } from './rules.js';\nexport const demo = { totalPrice: totalPrice(3, 3, 3), addScore: addScore(10, 5), canMatch: canMatch(true, false) };\n",
