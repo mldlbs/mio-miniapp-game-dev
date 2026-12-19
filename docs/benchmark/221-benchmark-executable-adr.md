@@ -919,3 +919,11 @@ assert(!benchmark.includes('每项任务都有：固定输入、隐藏测试'), 
 - 已吸收 QA 5 条可测试性约束（§0.5）与 Phase 3 评审裁决（§0.6/§0.8/ADR-11~14）；「变异存活归 BLOCKED」经 team-lead 确认（2026-12-19，§8.9），属对 PRD 4.3 粗糙表述的加强，不再是未决项。
 - 本轮**未**新增/修改任何脚本、夹具、PRD、222、真源文档，未执行 git 操作，未下任何验收结论。
 - 契约变更须经 team-lead 转交所有依赖方（bench-core / bench-judge / qa-fixture / studio-qa）。
+
+
+### 3.6.1 执行种子计数与 prompt 隔离证据（修订）
+
+- `seedUniverseSize` 表示种子空间大小（当前固定 50），`sampledSeedCount` 必须等于实际执行的 `samples.length`；不得把种子空间大小写成已抽样数量。`seeds[]` 是实际执行的种子列表。
+- `bench-isolate` 必须显式声明 `--prompt-check files|not-applicable`。`files` 模式逐个读取 Agent 实际收到的 prompt 快照，记录 SHA-256 并扫描隐藏 ID/文件名；`not-applicable` 只允许非 Agent 的 L2 replay，且报告明确标记 `NOT_APPLICABLE`，不得被解释为 L1 prompt 隔离通过。
+- `bench-run --layer live` 必须传入一个或多个 `--prompt-file`，否则 usage 阻断；`--layer replay` 禁止传入 prompt 文件，避免把不存在的 Agent prompt 伪装成已检查。
+- prompt 文件必须来自实际提交给 Agent 的不可变快照。仅由操作者事后拼写的 prompt 文本不构成隔离证据；QA 应保留快照 hash 与调用记录关联。

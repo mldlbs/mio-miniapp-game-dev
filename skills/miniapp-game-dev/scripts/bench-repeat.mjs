@@ -12,7 +12,7 @@ import { EXIT, makeRunId, writeJson, isoNow } from './lib/bench.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BENCH_ROOT = path.resolve(HERE, '..', 'benchmark');
-// D3：随机项种子组规模 ≥50；每次样本用 seed-base + i（ADR §3.6 字面口径）。
+// D3：可用种子空间大小为 50；本轮实际执行数由 --n 决定，报告分别记录 universe 与 sample count。
 const SEED_POOL_SIZE = 50;
 // 固定基准时刻让 runId 可复现；runId 仍由 lib 的 makeRunId（内含 seededPRNG）生成，不自造随机。
 const DETERMINISTIC_TS = 1700000000000;

@@ -1180,7 +1180,7 @@ test('bench-isolate: workspace 无隐藏文件 → 0 PASS', () => {
 
 test('bench-isolate: workspace 出现隐藏文件名 → FAIL', () => {
   const p = bw('work-leak/trigger-01.mjs', '// injected hidden name\n');
-  const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 1, `expected FAIL, got ${r.code}`);
   assert(r.json && r.json.hiddenVisible.length > 0, '须报 hiddenVisible');
 });
@@ -1316,6 +1316,12 @@ function synthBadRealFixture() {
   }
   return root;
 }
+
+test('bench-run: L1 live 缺少真实 prompt 快照 → usage BLOCKED', () => {
+  const r = benchRun('bench-run.mjs', ['--task', 'B05', '--fixture', bRealFixtureRoot, '--artifact', bArtifactRoot,
+    '--mode', 'single', '--layer', 'live', '--out', path.join(tmp, 'bench', 'runs', 'live-no-prompt')], B_CANARY_ENV);
+  eq(r.code, 3, `L1 live 缺 prompt 快照必须 usage(3)，实际 ${r.code}`);
+});
 
 test('bench-run: 合成夹具全链 → 0 PASS', () => {
   const am = JSON.parse(fs.readFileSync(path.join(bArtifactRoot, 'manifest.json'), 'utf8'));

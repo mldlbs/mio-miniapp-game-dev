@@ -9,7 +9,7 @@ import { readManifest, writeJson, isoNow, EXIT } from './lib/bench.mjs';
 
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
-  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--prompt-files a.md,b.md] [--out <isolation.json>]');
+  console.error('usage: node bench-isolate.mjs --workspace <被测 workspace 根> --hidden-root <benchmark/hidden/B05/v1> [--prompt-check files --prompt-file <Agent 实际收到的 prompt 快照>] [--prompt-check not-applicable] [--out <isolation.json>]');
   process.exit(EXIT.USAGE);
 }
 function parseArgs(argv) {
