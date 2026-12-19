@@ -1046,6 +1046,21 @@ test('ui-kit: pages.home forwards real art + localized level/rarity labels', () 
   assert(css.includes('.se-duck-art img'), 'css missing img sizing inside .se-duck-art');
 });
 
+// ---------- documentation contracts ----------
+test('docs: selftest counts stay synchronized and benchmark status stays honest', () => {
+  const source = fs.readFileSync(path.join(HERE, 'selftest.mjs'), 'utf8');
+  const expected = (source.match(/^\s*test\(/gm) || []).length;
+  const skill = fs.readFileSync(path.join(HERE, '..', 'SKILL.md'), 'utf8');
+  const tooling = fs.readFileSync(path.join(HERE, '..', 'references', 'tooling.md'), 'utf8');
+  const benchmark = fs.readFileSync(path.join(HERE, '..', 'references', 'studio-benchmark.md'), 'utf8');
+  const director = fs.readFileSync(path.join(HERE, '..', '..', '..', 'agents', 'miniapp-game-dev.md'), 'utf8');
+  assert(skill.includes(`selftest（${expected} 项正反自测）`), 'SKILL.md selftest count drift');
+  assert(tooling.includes(`期望 ${expected}/${expected} passed`), 'tooling.md expected summary drift');
+  assert(director.includes(`selftest.mjs`) && director.includes(`（${expected} 项）`), 'director selftest count drift');
+  assert(benchmark.includes('NOT_EXECUTABLE'), 'benchmark must disclose that unimplemented tasks are not executable');
+  assert(!benchmark.includes('每项任务都有：固定输入、隐藏测试'), 'benchmark must not claim missing fixtures exist');
+});
+
 // ---------- summary ----------
 console.log(`\n${total - failed}/${total} passed${failed ? `, ${failed} failed` : ''}`);
 if (failed) process.exit(1);
