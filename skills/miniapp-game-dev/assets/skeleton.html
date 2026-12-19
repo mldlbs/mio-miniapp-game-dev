@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Mini Game Skeleton</title>
+<style>
+  :root{
+    --bg:#12111a; --panel:#1b1926; --cell:#201d2a; --cell-ready:#2c2a45;
+    --fg:#eeeeF5; --dim:#8b879e; --accent:#7c6cff; --gold:#ffd35c; --danger:#ff6b6b;
+    --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg);color:var(--fg);
+    font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
+    padding:calc(10px + var(--safe-t)) 12px calc(10px + var(--safe-b));
+    overflow-x:hidden;
+  }
+  .app{max-width:420px;margin:0 auto;display:flex;flex-direction:column;gap:10px;min-height:100%}
+  header{display:flex;align-items:center;justify-content:space-between;
+         position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:5}
+  .wallet{display:flex;gap:14px;font-variant-numeric:tabular-nums;font-weight:600}
+  .wallet span{color:var(--gold)}
+  .fps{color:var(--dim);font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  .cell{
+    aspect-ratio:1;min-width:0;border:0;border-radius:12px;background:var(--cell);
+    color:var(--dim);font:600 13px/1 system-ui;display:grid;place-items:center;
+    transition:transform .08s ease,background .15s ease;cursor:pointer;
+  }
+  .cell:active{transform:scale(.94)}
+  .cell.ready{background:var(--cell-ready);color:var(--fg);
+              box-shadow:inset 0 0 0 1px rgba(124,108,255,.35)}
+  .bar{display:flex;gap:8px;margin-top:auto;padding-top:8px}
+  .btn{
+    flex:1;min-height:52px;border:0;border-radius:14px;background:var(--panel);
+    color:var(--fg);font:600 15px system-ui;cursor:pointer;
+  }
+  .btn.primary{background:linear-gradient(180deg,#8a7bff,#6a58ff);color:#fff}
+  .btn:disabled{opacity:.45}
+  .btn small{display:block;font-weight:400;font-size:12px;opacity:.85}
+  .overlay{
+    position:fixed;inset:0;background:rgba(10,9,16,.72);display:none;
+    align-items:flex-end;justify-content:center;z-index:20;padding:16px;
+  }
+  .overlay.on{display:flex}
+  .sheet{
+    width:100%;max-width:420px;background:var(--panel);border-radius:18px;
+    padding:18px;display:flex;flex-direction:column;gap:12px;
+  }
+  .sheet h2{margin:0;font-size:17px}
+  .sheet p{margin:0;color:var(--dim);font-size:13px}
+  .row{display:flex;gap:8px}
+  #debug{
+    position:fixed;left:8px;bottom:8px;right:8px;background:#000c;color:#9f9;
+    font:11px/1.4 ui-monospace,monospace;padding:8px;border-radius:10px;
+    display:none;white-space:pre-wrap;z-index:30;max-height:40vh;overflow:auto;
+  }
+  #debug.on{display:block}
+  #debug button{font:11px ui-monospace;margin-right:6px}
+  .hitbox{outline:1px dashed #0f0 !important;outline-offset:-1px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="wallet">
+      <div>金币 <span id="coin">0</span></div>
+      <div>钻石 <span id="gem">0</span></div>
+    </div>
+    <div class="fps" id="fps"></div>
+  </header>
+
+  <div class="grid" id="grid" aria-label="点击收集"></div>
+
+  <div class="bar">
+    <button class="btn" id="settings">设置</button>
+    <button class="btn primary" id="upgrade">升级<small id="upinfo">—</small></button>
+  </div>
+</div>
+
+<div class="overlay" id="offline">
+  <div class="sheet">
+    <h2>离线收益</h2>
+    <p id="offtext"></p>
+    <div class="row">
+      <button class="btn" id="offclose">稍后</button>
+      <button class="btn primary" id="offclaim">领取</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="settingsPanel">
+  <div class="sheet">
+    <h2>设置</h2>
+    <p>存档版本 v<span id="sv">1</span> · 玩法对象 <span id="sn">0</span> 个</p>
+    <div class="row">
+      <button class="btn" id="reset">重置存档</button>
+      <button class="btn primary" id="closeSettings">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="debug"></div>
+
+<script>
+/* ------------------------------------------------------------------ 配置 */
+const CFG = {
+  cells: 25,
+  regenMs: 4000,
+  baseYield: 3,
+  cost0: 10,
+  costGrowth: 2.0,
+  yieldPerLevel: 0.5,        // 每级 +50%
+  autoPerLevel: 0.2,         // 每秒自动产出
+  maxOfflineMs: 8 * 3600e3,
+  offlineRate: 0.5,
+};
+const CURRENT_V = 2;
+const SAVE_KEY = 'mini.v2';
+const DEBUG = new URLSearchParams(location.search).has('debug');
+
+/* ------------------------------------------------------------------ 状态 */
+function fresh() {
+  return {
+    v: CURRENT_V,
+    t: 0,
+    coin: 0,
+    gem: 0,
+    up: { level: 1 },
+    nodes: Array.from({ length: CFG.cells }, () => ({ readyAt: 0 })),
+    lastSeen: Date.now(),
+    _autoAcc: 0,
+  };
+}
+
+const MIGRATIONS = {
+  // v1 → v2：把旧的 level 字段搬进 up.level
+  1: (s) => ({ ...s, v: 2, up: { level: s.level || 1 } }),
+};
+
+function load() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch { raw = null; }
+  if (!raw || typeof raw !== 'object') return fresh();
+  let s = raw;
+  let guard = 0;
+  while ((s.v || 1) < CURRENT_V && guard++ < 10) {
+    const m = MIGRATIONS[s.v || 1];
+    if (!m) { const f = fresh(); f.coin = s.coin || 0; return f; }
+    s = m(s);
+  }
+  s.nodes = (s.nodes || []).slice(0, CFG.cells);
+  while (s.nodes.length < CFG.cells) s.nodes.push({ readyAt: 0 });
+  s.up = s.up || { level: 1 };
+  return s;
+}
+
+let state = load();
+
+/* ------------------------------------------------------------ 事件与存档 */
+const EVENTS = [];
+function logEvent(action, payload = {}) {
+  EVENTS.push({ ts: Date.now(), action, ...payload });
+  if (EVENTS.length > 500) EVENTS.shift();
+  if (DEBUG) console.log('[ev]', action, payload);
+}
+
+let dirty = false;
+let saveTimer = 0;
+function save(force = false) {
+  if (!dirty && !force) return;
+  clearTimeout(saveTimer);
+  const write = () => {
+    state.lastSeen = Date.now();
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch {}
+    dirty = false;
+  };
+  if (force) write(); else saveTimer = setTimeout(write, 800);
+}
+setInterval(() => save(), 3000);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { save(true); }
+  else { last = performance.now(); acc = 0; }
+});
+window.addEventListener('pagehide', () => save(true));
+
+/* ------------------------------------------------------------------ 经济 */
+const yieldPerClick = () => CFG.baseYield * (1 + (state.up.level - 1) * CFG.yieldPerLevel);
+const autoPerSec = () => state.up.level * CFG.autoPerLevel;
+const upgradeCost = () => Math.floor(CFG.cost0 * Math.pow(CFG.costGrowth, state.up.level - 1));
+
+/* ------------------------------------------------------------------ 渲染 */
+const $ = (id) => document.getElementById(id);
+const grid = $('grid');
+const cells = [];
+for (let i = 0; i < CFG.cells; i++) {
+  const b = document.createElement('button');
+  b.className = 'cell';
+  b.type = 'button';
+  b.textContent = '●';
+  b.addEventListener('click', () => collect(i));
+  grid.appendChild(b);
+  cells.push(b);
+}
+
+function fmt(n) {
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (n >= 1e4) return (n / 1e3).toFixed(1) + 'K';
+  return Math.floor(n).toString();
+}
+
+function render() {
+  const now = Date.now();
+  for (let i = 0; i < CFG.cells; i++) {
+    const n = state.nodes[i];
+    const ready = n.readyAt <= now;
+    const el = cells[i];
+    const txt = ready ? '●' : Math.ceil((n.readyAt - now) / 1000) + 's';
+    if (el.textContent !== txt) el.textContent = txt;
+    el.classList.toggle('ready', ready);
+  }
+  $('coin').textContent = fmt(state.coin);
+  const cost = upgradeCost();
+  const up = $('upgrade');
+  up.disabled = state.coin < cost || state.up.level >= 30;
+  $('upinfo').textContent = state.up.level >= 30
+    ? '已满级'
+    : 'Lv' + state.up.level + ' → ' + (state.up.level + 1) + ' · ' + fmt(cost);
+}
+
+/* ------------------------------------------------------------------ 操作 */
+function collect(i) {
+  const n = state.nodes[i];
+  const now = Date.now();
+  if (n.readyAt > now) return;
+  const gain = yieldPerClick();
+  state.coin += gain;
+  n.readyAt = now + CFG.regenMs;
+  dirty = true;
+  logEvent('collect', { i, gain, coin: state.coin });
+  render();
+}
+
+function upgrade() {
+  const cost = upgradeCost();
+  if (state.coin < cost || state.up.level >= 30) return;
+  state.coin -= cost;
+  state.up.level += 1;
+  dirty = true;
+  logEvent('upgrade', { to: state.up.level, cost, coin: state.coin });
+  render();
+}
+$('upgrade').addEventListener('click', upgrade);
+
+/* ------------------------------------------------------------------ 场景 */
+function push(id) { $(id).classList.add('on'); }
+function popAll() { document.querySelectorAll('.overlay').forEach((o) => o.classList.remove('on')); }
+$('settings').addEventListener('click', () => {
+  $('sv').textContent = state.v;
+  $('sn').textContent = state.nodes.length;
+  push('settingsPanel');
+});
+$('closeSettings').addEventListener('click', popAll);
+document.querySelectorAll('.overlay').forEach((o) => {
+  o.addEventListener('click', (e) => { if (e.target === o) popAll(); });
+});
+$('reset').addEventListener('click', () => {
+  if (!confirm('确定重置存档？')) return;
+  state = fresh();
+  dirty = true;
+  save(true);
+  logEvent('reset');
+  popAll();
+  render();
+});
+
+/* -------------------------------------------------------------- 离线收益 */
+let offlineGain = 0;
+function applyOffline() {
+  const raw = Date.now() - (state.lastSeen || Date.now());
+  if (raw <= 0) { logEvent('clock_rollback', { raw }); return; }
+  const ms = Math.min(raw, CFG.maxOfflineMs);
+  offlineGain = Math.floor(autoPerSec() * (ms / 1000) * CFG.offlineRate);
+  if (offlineGain < 1) return;
+  const min = Math.floor(ms / 60000);
+  $('offtext').textContent = '离开 ' + min + ' 分钟，可领取 ' + fmt(offlineGain) + ' 金币';
+  push('offline');
+  logEvent('offline_ready', { ms, gain: offlineGain });
+}
+$('offclaim').addEventListener('click', () => {
+  if (offlineGain > 0) {
+    state.coin += offlineGain;
+    dirty = true;
+    logEvent('offline_claim', { gain: offlineGain, coin: state.coin });
+    offlineGain = 0;
+  }
+  popAll();
+  render();
+});
+$('offclose').addEventListener('click', () => { offlineGain = 0; popAll(); });
+
+/* ------------------------------------------------------------------ 主循环 */
+const STEP = 1000 / 60;
+let acc = 0;
+let last = performance.now();
+let frames = 0;
+let fpsT = last;
+
+function step(dt) {
+  state.t += dt * 1000;
+  const gain = autoPerSec() * dt;
+  if (gain > 0) {
+    state.coin += gain;
+    state._autoAcc = (state._autoAcc || 0) + gain;
+    if (state._autoAcc >= 1) {
+      const whole = Math.floor(state._autoAcc);
+      state._autoAcc -= whole;
+      logEvent('auto_income', { amount: whole, coin: Math.floor(state.coin) });
+      dirty = true;
+    }
+  }
+}
+
+function frame(now) {
+  let dt = now - last;
+  last = now;
+  if (dt > 250) dt = 250;
+  acc += dt;
+  let guard = 0;
+  while (acc >= STEP && guard++ < 8) { step(STEP / 1000); acc -= STEP; }
+  render();
+  frames++;
+  if (now - fpsT >= 1000) {
+    $('fps').textContent = frames + ' fps';
+    if (DEBUG) renderDebug();
+    frames = 0;
+    fpsT = now;
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------ 调试 */
+function renderDebug() {
+  const box = $('debug');
+  if (!DEBUG) return;
+  box.classList.add('on');
+  const ready = state.nodes.filter((n) => n.readyAt <= Date.now()).length;
+  box.textContent =
+    'debug=1  seed/snapshot/events 可复制\n' +
+    't=' + Math.floor(state.t / 1000) + 's  ' +
+    'coin=' + Math.floor(state.coin) + '  ' +
+    'lv=' + state.up.level + '\n' +
+    'ready=' + ready + '/' + CFG.cells + '  events=' + EVENTS.length + '  ' +
+    'yield/click=' + yieldPerClick().toFixed(1);
+  const bar = document.createElement('div');
+  const mk = (label, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = fn;
+    bar.appendChild(b);
+  };
+  mk('snapshot', () => console.log(JSON.stringify(state)));
+  mk('events', () => console.log(EVENTS.slice(-50)));
+  mk('hitbox', () => document.querySelectorAll('.cell,.btn').forEach((e) => e.classList.toggle('hitbox')));
+  box.appendChild(bar);
+}
+
+window.__debug = {
+  snapshot: () => JSON.parse(JSON.stringify(state)),
+  events: () => EVENTS.slice(),
+  counts: () => ({ ready: state.nodes.filter((n) => n.readyAt <= Date.now()).length }),
+  reset: () => { state = fresh(); dirty = true; save(true); render(); },
+};
+
+/* ------------------------------------------------------------------ 启动 */
+applyOffline();
+render();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

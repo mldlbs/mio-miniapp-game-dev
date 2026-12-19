@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Studio UI Kit · DUCK-extracted Demo</title>
+<link rel="stylesheet" href="ui-kit.css">
+</head>
+<body>
+<div class="se-app" id="app">
+  <header id="topbar"></header>
+  <main class="se-main" id="screen"></main>
+  <div id="tabbar"></div>
+</div>
+<div class="se-toast-layer" id="toastLayer"></div>
+<div class="se-milestone-layer" id="milestoneLayer"></div>
+<script src="ui-kit.js"></script>
+<script>
+(function () {
+  var UI = window.StudioUI;
+  var H = UI.h, C = UI.components, P = UI.pages;
+
+  var state = {
+    tab: 2, // 0 market, 1 eggs, 2 ducks(home), 3 goos, 4 tasks
+    overlay: null, // 'pass' | 'race' | 'collections' | null
+    value: '429.43',
+    level: 5,
+    eggs: [],
+    eggSel: -1,
+    mergeCount: 0,
+    claimed: {},
+    taskExpanded: { pack: true },
+    activeSub: 0,     // 任务页子 tab：0 任务 / 1 挑战 / 2 好友
+    taskPill: 0,      // 任务页分类胶囊
+    marketTab: 0,     // 市场大 tab：DUCKS / GODS
+    marketFilter: 0,  // 市场稀有度筛选
+    passTier: 0,      // PASS 三档
+    goosSeg: 2,       // GOOS 分段：TREASURES / TASKS / GODS
+  };
+  var tones = ['purple', 'purple', 'purple', 'blue', 'blue', 'pink', 'orange', 'gold', 'green'];
+  for (var i = 0; i < 25; i++) {
+    var empty = (i === 7 || i === 13 || i === 16 || i === 21 || i === 22);
+    state.eggs.push(empty ? { state: 'empty', rarity: 'none' } : { state: 'gem', rarity: tones[i % tones.length] });
+  }
+
+  var toasts = UI.createToasts({
+    root: document.getElementById('toastLayer'),
+    milestoneRoot: document.getElementById('milestoneLayer'),
+  });
+
+  var TABS = [
+    { label: '市场', tone: 'orange' },
+    { label: '蛋', tone: 'shell', badge: 14 },
+    { label: '鸭子', tone: 'gold' },
+    { label: 'GOOS', tone: 'gray' },
+    { label: '任务', tone: 'red', badge: 4 },
+  ];
+
+  // 扩展式任务页：分组卡片（折叠只显示前 2 行 + 渐隐 + 「+N」，点开显示全部）
+  var TASK_GROUPS = [
+    {
+      id: 'daily', title: '每日任务', desc: '每天 0 点重置', tag: '每日',
+      rows: [
+        { title: '登录 1 次', tone: 'gold', progress: 1, progressText: '1/1', actionLabel: '领取', state: 'done', onClaim: function () { toasts.show('+10', { priority: 1 }); } },
+        { title: '喂食 50 次', tone: 'gold', progress: 0.4, progressText: '20/50', actionLabel: '前往' },
+        { title: '合并 50 次', tone: 'blue', progress: 0.2, progressText: '10/50', actionLabel: '前往' },
+        { title: '观看广告 3 次', tone: 'pink', progress: 0, progressText: '0/3', actionLabel: '前往' },
+      ],
+    },
+    {
+      id: 'pack', title: 'PACK', desc: '加入 PACK 一起拿奖励', tag: 'PACK',
+      rows: [
+        { title: '加入一个 PACK', tone: 'gold', progress: 1, progressText: '1/1', actionLabel: '已加入', state: 'done' },
+        { title: '向 PACK 金库贡献 10000', tone: 'gold', progress: 0.3, progressText: '3000/10000', actionLabel: '打开' },
+        { title: '观看演出赚 500 粉丝', tone: 'blue', progress: 0, progressText: '0/500', actionLabel: '打开' },
+      ],
+    },
+    {
+      id: 'achv', title: '游戏成就', desc: '完成成就领取奖励', tag: '成就',
+      rows: [
+        { title: '合并 100 颗 9 级以上的蛋', tone: 'gold', progress: 0.7, progressText: '70/100', actionLabel: '领取' },
+        { title: '邀请 1 位好友', tone: 'blue', progress: 0, progressText: '0/1', actionLabel: '邀请' },
+      ],
+    },
+  ];
+
+  function taskGroups() {
+    return TASK_GROUPS.map(function (g) {
+      return {
+        id: g.id, title: g.title, desc: g.desc, tag: g.tag, rows: g.rows,
+        expanded: !!state.taskExpanded[g.id], maxRows: 2,
+      };
+    });
+  }
+
+  var PASS_TIERS = [
+    { name: 'PRINCE', tier: 'green', title: 'PRINCE PASS', cta: '解锁 · 299', perks: ['每日玉米加成', '合并幸运 +5%', '自动合并全部蛋', '跳过广告任务', '专属皮肤', '更强喂食'] },
+    { name: 'KING', tier: 'gold', title: 'KING PASS', cta: '解锁 · 599', perks: ['王子全部权益', '每日星星加成', '双倍任务奖励', '专属表情', '优先市场位', '更强喂食'] },
+    { name: 'VIP', tier: 'blue', title: 'VIP PASS', cta: '解锁 · 999', perks: ['国王全部权益', '专属鸭主标识', '每日 3 次免费刷新', '无限自动合并', '专属客服', '最强喂食'] },
+  ];
+
+  var MARKET_TONES = ['uncommon', 'rare', 'epic', 'legend', 'dim'];
+  var MARKET_LABELS = ['UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY', '我的市场'];
+  var MARKET_PRICES = [['45', '120', '380', '1.2K', '88'], ['50', '95', '260', '640', '70']];
+
+  function marketCard() {
+    var tab = state.marketTab === 0 ? 0 : 1;
+    var f = state.marketFilter;
+    return {
+      title: (state.marketTab === 0 ? 'DUCK ' : 'GOD ') + MARKET_LABELS[f],
+      price: MARKET_PRICES[tab][f],
+      seller: 'PLAYER' + (930000 + tab * 1000 + f * 7),
+      tone: MARKET_TONES[f],
+    };
+  }
+
+  function topBar() {
+    return C.DuckTopBar({
+      player: 'P1', group: 'PACK', groupDot: true, corn: '325.5K', stars: 40,
+      onCam: function () { toasts.show('相机', { priority: 1, duration: 800 }); },
+    });
+  }
+
+  function overlayPage() {
+    if (state.overlay === 'pass') {
+      var pt = PASS_TIERS[state.passTier] || PASS_TIERS[0];
+      return P.pass({
+        ticker: 'DUCKER PASS · 3 TIERS',
+        tiers: PASS_TIERS.map(function (t) { return t.name; }),
+        activeTier: state.passTier,
+        onTier: function (i) { state.passTier = i; paint(); },
+        card: {
+          tier: pt.tier,
+          title: pt.title,
+          perks: pt.perks,
+          ctaLabel: pt.cta,
+          onCta: function () { toasts.show('PASS', { priority: 2 }); },
+        },
+      });
+    }
+    if (state.overlay === 'race') {
+      return P.race({
+        title: 'OFFSEASON RACE',
+        sub: 'WIN DUCK GOLD!',
+        onBack: back,
+        track: {
+          title: 'PACK RACE',
+          sub: 'FIRST MILESTONE · 500',
+          chip: 665,
+          nodes: [
+            { value: '1 000', label: '1 PLACES' },
+            { value: '50', label: '1 PLACES' },
+            { value: '200', label: '1 PLACES' },
+            { value: '15 000', label: 'EVERYONE' },
+            { value: '5 000', label: 'EVERYONE', active: true },
+          ],
+          ctaLabel: 'RACE WHEEL',
+          onCta: function () { toasts.show('RACE', { priority: 1 }); },
+        },
+      });
+    }
+    if (state.overlay === 'collections') {
+      return H('div', { class: 'se-page se-collections' },
+        H('div', { class: 'se-page-head' },
+          H('button', { class: 'se-back-btn', attrs: { type: 'button', 'aria-label': 'back' }, on: { click: back } }, '‹'),
+          H('b', { class: 'se-page-title', text: 'COLLECTIONS' })),
+        P.collections({
+          collectorsTitle: 'TOP COLLECTORS',
+          collectors: [
+            { name: 'P1', score: 1652 }, { name: 'P2', score: 1651 },
+            { name: 'P3', score: 1643 }, { name: 'ALL', score: '→' },
+          ],
+          seriesTitle: 'ALL SERIES',
+          cards: [
+            { name: 'SERIES A', tone: 'gold', dots: [1, 1, 0, 0, 0], rewards: [{ kind: 'corn', value: '170.0K' }, { kind: 'star', value: '300' }], redDot: true },
+            { name: 'SERIES B', tone: 'gold', dots: [1, 1, 1, 0, 0], rewards: [{ kind: 'corn', value: '170.0K' }, { kind: 'star', value: '300' }] },
+            { name: 'SERIES C', tone: 'blue', dots: [1, 0, 0, 0, 0], rewards: [{ kind: 'corn', value: '42.0K' }] },
+            { name: 'SERIES D', tone: 'orange', dots: [0, 0, 0, 0, 0], rewards: [{ kind: 'corn', value: '—' }], locked: true },
+          ],
+        })
+      );
+    }
+    return null;
+  }
+
+  function pageFor(tab) {
+    if (tab === 0) {
+      return P.market({
+        tabs: ['DUCKS', 'GODS'],
+        activeTab: state.marketTab,
+        onTab: function (i) { state.marketTab = i; state.marketFilter = 0; paint(); },
+        filters: [
+          { label: 'UNCOMMON', tone: 'uncommon' }, { label: 'RARE', tone: 'rare' },
+          { label: 'EPIC', tone: 'epic' }, { label: 'LEGENDARY', tone: 'legend' },
+          { label: '我的市场', tone: 'dim' },
+        ],
+        activeFilter: state.marketFilter,
+        onFilter: function (i) { state.marketFilter = i; paint(); },
+        card: marketCard(),
+        countdown: {
+          time: '08.22', unit: 's', price: '281.5K', buyLabel: '323.7K', altLabel: '343',
+          onRefresh: function () { toasts.show('刷新', { priority: 1, duration: 700 }); },
+          onBuy: function () { toasts.show('+1', { priority: 1 }); },
+          onAlt: function () { toasts.show('+1', { priority: 1 }); },
+        },
+      });
+    }
+    if (tab === 1) {
+      return P.eggs({
+        chip: '0',
+        confirm: '确认',
+        onConfirm: function () { toasts.show('已确认', { priority: 1, duration: 900 }); },
+        cells: state.eggs,
+        autoLabel: '自动合并',
+        onTap: function (idx, c) {
+          if (c.state === 'empty') return;
+          state.eggs.forEach(function (e) { if (e.state === 'selected') e.state = 'gem'; });
+          c.state = 'selected';
+          paint();
+        },
+        onAuto: function () {
+          state.mergeCount += 1;
+          toasts.show('+1', { priority: 1, duration: 900 });
+          if (state.mergeCount % 3 === 0) toasts.show('LVL ' + state.level, { priority: 3 });
+          paint();
+        },
+      });
+    }
+    if (tab === 2) {
+      return P.home({
+        level: state.level,
+        rarity: 'uncommon',
+        value: state.value,
+        bubble: '喂食 · 30',
+        dots: ['done', 'current', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked'],
+        badge: state.level,
+        progress: 0.42,
+        pills: ['5/5', '···'],
+        onFeed: function () {
+          state.value = (parseFloat(state.value) + 1.3).toFixed(2);
+          toasts.show('+1.3', { priority: 1, duration: 900 });
+          paint();
+        },
+        onPass: function () { state.overlay = 'pass'; paint(); },
+        onDaily: function () { state.overlay = 'pass'; paint(); },
+        onRace: function () { state.overlay = 'race'; paint(); },
+        onCrate: function () { toasts.show('宝箱 · 8 天', { priority: 1, duration: 900 }); },
+      });
+    }
+    if (tab === 3) {
+      var goosTitles = ['TREASURE HUNT', 'TASKS', 'HARVEST GOD'];
+      return P.goos({
+        segs: ['TREASURES', 'TASKS', 'GODS'],
+        activeSeg: state.goosSeg,
+        onSeg: function (i) { state.goosSeg = i; paint(); },
+        timeLeft: 'Time left: 8d',
+        count: '0',
+        title: goosTitles[state.goosSeg] || goosTitles[2],
+        sub: 'daily corn refund',
+        tone: 'green',
+        pill: 'MINT GOD',
+        cost: '50',
+        ctaLabel: 'GET GOLD',
+        onCta: function () { toasts.show('MINT', { priority: 2 }); },
+      });
+    }
+    return P.tasks({
+      activeSub: state.activeSub,
+      onSub: function (i) { state.activeSub = i; paint(); },
+      subtabs: [{ label: '任务', dot: false }, { label: '挑战', dot: true }, { label: '好友', dot: false }],
+      pills: ['全部', '每日', 'PACK', '成就'],
+      activePill: state.taskPill,
+      onPill: function (i) { state.taskPill = i; paint(); },
+      itemsTitle: '我的物品 (27)',
+      slots: [
+        { tone: 'gold', count: 1 }, { tone: 'blue', count: 5 },
+        { tone: 'pink', count: 1 }, { tone: 'gold', count: '+12' },
+      ],
+      viewItemsLabel: '查看物品',
+      onViewItems: function () { state.overlay = 'collections'; paint(); },
+      groups: taskGroups(),
+      onToggle: function (id, next) { state.taskExpanded[id] = next; paint(); },
+      challenge: {
+        title: '喂鸭大赛',
+        desc: '喂养 UNCOMMON 及以上的鸭子可赢取鸭子轮盘奖品，评分每分钟更新一次。',
+        countdown: '结果揭晓倒计时 15:48:45',
+        rows: [
+          { rank: 1, name: 'Hakuna', score: '2000', reward: '2.8M' },
+          { rank: 2, name: 'ZloyPhilipp', score: '1500', reward: '1.4M' },
+          { rank: 3, name: 'KhanKhalo', score: '1250', reward: '874.2K' },
+          { rank: 4, name: 'Linsocrypto', score: '1000', reward: '868.3K' },
+          { rank: 5, name: 'and142', score: '1000', reward: '758.4K' },
+        ],
+        moreLabel: '↓ 6-100 ↓',
+        me: {
+          title: '你的奖章', value: '145', actionLabel: '领奖',
+          onAction: function () { toasts.show('+145', { priority: 2 }); },
+        },
+      },
+      friends: {
+        panel: {
+          title: '来自好友的收益',
+          desc: '每邀请一位好友均可赢取奖励并分享好友的收益。',
+          cols: [{ value: '+1 000', label: '好友' }, { value: '+5 000', label: '尊享版好友' }],
+          inviteLabel: '邀请好友（剩余 25）',
+          onInvite: function () { toasts.show('+1 000', { priority: 1 }); },
+        },
+        listTitle: '你的好友列表',
+        rows: [
+          { name: 'F1', score: '+120' }, { name: 'F2', score: '+80' }, { name: 'F3', score: '+40' },
+        ],
+        referrerTitle: '你的推荐人',
+        referrerDesc: '邀请不限数量的推荐人，收集更多爱心可换取更多邀请名额。',
+      },
+    });
+  }
+
+  function back() { state.overlay = null; paint(); }
+
+  function paint() {
+    var ov = overlayPage();
+    var content = ov || pageFor(state.tab);
+    UI.render(document.getElementById('topbar'), topBar());
+    UI.render(document.getElementById('screen'), content);
+    if (ov) {
+      UI.render(document.getElementById('tabbar'), H('div', { class: 'se-cta-row', style: { display: 'flex', gap: '8px' } },
+        H('button', { class: 'se-cta se-cta-sm', attrs: { type: 'button' }, on: { click: back } }, H('span', { class: 'se-cta-label', text: 'BACK' }))));
+      return;
+    }
+    UI.render(document.getElementById('tabbar'), C.DuckTabBar({
+      tabs: TABS,
+      active: state.tab,
+      onSelect: function (i) { state.tab = i; state.overlay = null; paint(); },
+    }));
+  }
+
+  paint();
+
+  window.__uiKitDemo = {
+    state: state,
+    probe: UI.probe,
+    audit: function () { return UI.audit({ root: document.body }); },
+    toasts: toasts,
+    pages: P,
+  };
+  if (window.console && console.log) {
+    console.log('StudioUI audit:', JSON.stringify(UI.audit({ root: document.body })));
+  }
+})();
+</script>
+</body>
+</html>

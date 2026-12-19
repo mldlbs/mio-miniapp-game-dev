@@ -1,0 +1,204 @@
+{
+  "name": "miniapp-game-dev",
+  "version": "2.8.7",
+  "description": "Bamboo Spirit Game Studio: a nine-role multi-agent game R&D team with an eight-stage workflow, seven-level quality gates (G0-G6), independent QA, Telegram Stars monetization and payment-compliance gate, task state machine and reproducible delivery evidence. 2.2.0 adds zero-scroll/safe-area audit criteria, falsification (mutation) testing, additive yield engine, Telegram hash-routing pitfalls and md5-based release version verification. 2.3.0 adds a third-party capability layer (level design, game feel, asset QA, balance check) with license ledger and project-specific porting notes. 2.4.0 adds a dedicated level designer role with structure-first, pacing-data and soft-lock checks. 2.5.0 adds rigor/automation modes with minimal default and three non-negotiable red lines (QA independence, falsification testing, headless is not real-device). 2.6.0 adds design-position-before-execution discipline: green gates are not correct player experience, same-node feedback coexistence needs integration locks, and stale criteria are strengthened rather than relaxed. 2.7.0 adds false-green gate audit (unwired tests, hardcoded anchors, fixture clock drift, over-configured fixtures, fake SDK undefined branch, probe scope mismatch), collection closeout definition (code + wired tests + relocked gates + evidence), real-evidence rules (fake SDK != device, coordinate probe != real screenshot, ledger write != authoritative state), authoritative state watermark / config freshness, and legibility-as-design-gate (zero-copy self-explanation test). 2.8.0 adds reference-alignment and gap management: reference anchor table with pixel-sampled tokens, four gap tiers (skeleton/skin/content-volume/game-feel), reskin ban (token-only changes must not be called a remake), goal-over-constraint escalation to the user, content parity table (have/partial/missing/non-goal), G6 experience-fidelity gate (side-by-side real screenshots, skeleton gap list, reskin detection, delivery gap checklist), and workline governance (single writer per source file, build lock, md5 relock on concurrent rebuilds). 2.8.1 turns the prose disciplines into executable zero-dependency gates under skills/miniapp-game-dev/scripts: g6-fidelity.mjs (G6 gate: same-viewport pixel metrics, reskin detection, reference-anchor/parity/gap-checklist validators, JSON report, exit codes), probe-skeleton.js + skeleton-hash.mjs (DOM skeleton/geometry/style fingerprints), workline-lock.mjs (single-writer registry, exclusive build lock, artifact md5 seal and drift verify), and selftest.mjs (26 positive/negative cases). 2.8.2 adds the constraint-engine runner studio-gate.mjs: runs all gates from a .studio-gates.json manifest (npm test, g6-fidelity, workline verify, custom audits), maps exit codes to PASS/FAIL/BLOCKED, blocks on missing required gates or timeouts, and emits a machine-readable report that delivery must attach. 2.8.3 adds a zero-dependency UI starter engine (assets/ui-kit: --se-* theme tokens, zero-scroll app shell, Hero/Grid/CTA/TabBar/StatChip primitives, priority toast queue with a separate milestone channel, StudioUI.probe matching probe-skeleton.js, StudioUI.audit for zero-scroll and 44px tap targets, plus a runnable demo), raising the skeleton-level fidelity ceiling while staying DOM-gate compatible. 2.8.4 extracts the DUCK x MY x DUCK screen skeletons into assets/ui-kit: 15 derived components (DuckTopBar, DuckTabBar, DuckHero, EggGrid, MarketTabs, RarityFilter, MarketCard, CountdownRow, TaskRow, CollectionCard, PassCard, RaceTrack, InventorySheet, ...) and 8 page skeletons (pages.home/eggs/market/tasks/collections/pass/race/goos) built on tokens sampled from real reference screenshots, plus a runnable 8-screen demo and selftest expanded to 39 cases; only layout structure, size ratios, color tokens and interaction skeletons are extracted - reference art, narrative copy and economy values are explicitly excluded and placeholder labels/art must be replaced. 2.8.5 makes the task page expandable: new TaskGroup controlled accordion (collapsed groups show only the first maxRows rows with a fade and a +N button, tapping the header row or +N expands all rows with chevron flip and aria-expanded), pages.tasks now takes groups[] with onToggle(id,next) while keeping legacy rows[] compatible, the task list scrolls inside the zero-scroll shell, tap targets raised to 44px so StudioUI.audit() is clean on all demo screens (verified in a real headless browser), selftest expanded to 43 cases. 2.8.6 kills dead controls: every top tab, filter chip, segment, tier and confirm control now switches real state (task sub-tabs render challenge/friends sub-page skeletons; category pills filter groups by tag; market tabs/filters, PASS tiers, GOOS segments, egg confirm, camera and rail buttons all wired), and any button rendered without a click callback is automatically marked data-inert + aria-disabled by an inertable wrapper so dead controls are visible instead of silently ignoring taps; selftest expanded to 48 cases and the demo verified in a real headless browser. 2.8.7 hardens the DUCK-derived home skeleton after a real-screen vertical-slice prototype: pages.home and DuckHero now accept art plus localized levelLabel/rarityLabel (real art slot with img sizing, old defaults preserved), the hard-coded 430px shell width becomes the --se-max-w token, and the home cluster (value + hero card + dots + progress row) is compacted and centered instead of pinning dots/progress to the bottom, removing a ~180px dead band at 390x844 and 502x889; selftest expanded to 49 cases.",
+  "author": {
+    "name": "gf191",
+    "email": "gf191@users.noreply.github.com"
+  },
+  "agents": [
+    "./agents/miniapp-game-dev.md",
+    "./agents/studio-product.md",
+    "./agents/studio-game-designer.md",
+    "./agents/studio-level-designer.md",
+    "./agents/studio-architect.md",
+    "./agents/studio-gameplay.md",
+    "./agents/studio-art-content.md",
+    "./agents/studio-qa.md",
+    "./agents/studio-release.md"
+  ],
+  "skills": [
+    "./skills/miniapp-game-dev"
+  ],
+  "expertType": "team",
+  "agentName": "miniapp-game-dev",
+  "teamInfo": {
+    "leadAgent": "miniapp-game-dev",
+    "memberAgents": [
+      "studio-product",
+      "studio-game-designer",
+      "studio-level-designer",
+      "studio-architect",
+      "studio-gameplay",
+      "studio-art-content",
+      "studio-qa",
+      "studio-release"
+    ]
+  },
+  "displayName": {
+    "en": "Bamboo Spirit Game Studio",
+    "zh": "竹林合灵游戏研发工作室"
+  },
+  "profession": {
+    "en": "Bamboo Spirit Game Studio",
+    "zh": "竹林合灵游戏研发工作室"
+  },
+  "displayDescription": {
+    "en": "A nine-role multi-agent game studio: eight-stage workflow, seven quality gates (G0-G6), independent QA, from design to shippable build.",
+    "zh": "多Agent游戏研发工作室：九角色协作、八阶段流程、七级门禁（G0~G6）与独立QA验收。"
+  },
+  "avatar": "avatars/miniapp-game-dev.png",
+  "categoryId": "03-GameSpatial",
+  "defaultInitPrompt": {
+    "zh": "用多 Agent 团队把「竹林合灵」从一句话玩法走完八阶段研发，交付可运行版本。",
+    "en": "Use the multi-agent team to take Bamboo Spirit from a one-line mechanic through the eight-stage workflow and deliver a runnable build."
+  },
+  "plugin": "miniapp-game-dev",
+  "tags": [
+    {
+      "en": "Multi-Agent Studio",
+      "zh": "多Agent研发"
+    },
+    {
+      "en": "Quality Gates",
+      "zh": "质量门禁"
+    },
+    {
+      "en": "Full-Cycle Delivery",
+      "zh": "全流程交付"
+    }
+  ],
+  "quickPrompts": [
+    {
+      "zh": "用多 Agent 团队把「竹林合灵」从一句话玩法走完八阶段研发，交付可运行版本。",
+      "en": "Use the multi-agent team to take Bamboo Spirit from a one-line mechanic through the eight-stage workflow and deliver a runnable build."
+    },
+    {
+      "zh": "对现有游戏仓库做现状审计，输出 Agent 分工与七级质量门禁落地清单。",
+      "en": "Audit an existing game repo and produce an agent-assignment plan plus a seven-level quality-gate checklist."
+    },
+    {
+      "zh": "为角色成长玩法跑经济数值模拟，并让 QA 用独立测试集验证是否达标。",
+      "en": "Simulate the economy for a character-growth mechanic and have QA verify it against an independent test set."
+    }
+  ],
+  "members": [
+    {
+      "id": "miniapp-game-dev",
+      "name": {
+        "en": "Zhushu",
+        "zh": "竹枢"
+      },
+      "profession": {
+        "en": "Studio Director",
+        "zh": "研发总指挥"
+      },
+      "avatar": "avatars/miniapp-game-dev.png",
+      "role": "lead"
+    },
+    {
+      "id": "studio-product",
+      "name": {
+        "en": "Zhuyu",
+        "zh": "竹语"
+      },
+      "profession": {
+        "en": "Product Manager",
+        "zh": "产品策划"
+      },
+      "avatar": "avatars/studio-product.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-game-designer",
+      "name": {
+        "en": "Lingxi",
+        "zh": "灵犀"
+      },
+      "profession": {
+        "en": "Game Designer",
+        "zh": "游戏设计师"
+      },
+      "avatar": "avatars/studio-game-designer.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-level-designer",
+      "name": {
+        "en": "Zhujing",
+        "zh": "竹径"
+      },
+      "profession": {
+        "en": "Level Designer",
+        "zh": "关卡设计师"
+      },
+      "avatar": "avatars/studio-level-designer.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-architect",
+      "name": {
+        "en": "Zhujie",
+        "zh": "竹节"
+      },
+      "profession": {
+        "en": "Software Architect",
+        "zh": "技术架构师"
+      },
+      "avatar": "avatars/studio-architect.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-gameplay",
+      "name": {
+        "en": "Sunsheng",
+        "zh": "笋生"
+      },
+      "profession": {
+        "en": "Gameplay Engineer",
+        "zh": "玩法工程师"
+      },
+      "avatar": "avatars/studio-gameplay.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-art-content",
+      "name": {
+        "en": "Zhumo",
+        "zh": "竹墨"
+      },
+      "profession": {
+        "en": "Art & Content Lead",
+        "zh": "美术内容"
+      },
+      "avatar": "avatars/studio-art-content.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-qa",
+      "name": {
+        "en": "Lingjian",
+        "zh": "灵鉴"
+      },
+      "profession": {
+        "en": "QA Engineer",
+        "zh": "独立验证工程师"
+      },
+      "avatar": "avatars/studio-qa.png",
+      "role": "member"
+    },
+    {
+      "id": "studio-release",
+      "name": {
+        "en": "Zhuxia",
+        "zh": "竹匣"
+      },
+      "profession": {
+        "en": "Release Engineer",
+        "zh": "发布交付工程师"
+      },
+      "avatar": "avatars/studio-release.png",
+      "role": "member"
+    }
+  ]
+}
