@@ -35,7 +35,7 @@ references/reference-alignment.md ← 【团队】参考对齐与差距清单：
 references/studio-collaboration.md ← 【团队】五种协作机制 + 唯一事实源 + 调度铁律 + 任务/推理解耦
 references/studio-benchmark.md ← 【团队】B01~B05 能力基准 + 研发效能看板 + 先审计再动手
 references/rigor-modes.md      ← 【团队】流程重量档位（minimal/standard/full）+ 正交的 automation 三模式 + 三条不可降红线（MIT，来源见 THIRD_PARTY.md）
-references/tooling.md          ← 【工具】可执行门禁：g6-fidelity（G6 主门禁）/ probe-skeleton + skeleton-hash（换皮检测）/ workline-lock（单写者+构建锁+md5 封存）/ selftest（49 项正反自测）
+references/tooling.md          ← 【工具】可执行门禁：g6-fidelity（G6 主门禁）/ probe-skeleton + skeleton-hash（换皮检测）/ workline-lock（单写者+构建锁+md5 封存）/ selftest（50 项正反自测）
 references/thirdparty/level-design.md      ← 【能力】关卡：真实度量→灰盒→房间图→节奏与可达性检查（Apache-2.0，来源见 THIRD_PARTY.md）
 references/thirdparty/game-feel.md         ← 【能力】手感：trauma 震动/命中停顿/挤压回弹 + 反馈通道断言（Apache-2.0）
 references/thirdparty/create-game-assets.md ← 【能力】美术：风格圣经/资产清单/栅格 QA/许可记账（Apache-2.0）
@@ -423,7 +423,7 @@ ImageGen 纯白底 (#FFFFFF, opaque)
 - 八阶段 SOP + 状态机 + 任务契约 + 四期路线 → `references/studio-workflow.md`
 - 七级门禁 G0~G6 + 游戏专项指标 + 独立验证 + 负面测试 + **证伪测试（变异）** + 结论冲突不代签 + 真实运行三重伪装（假 SDK/坐标表/账本）+ 可理解性设计门禁 → `references/quality-gates.md`
 - **参考对齐与差距清单**（参考锚定 / 骨架级 vs 皮肤级 / 换皮判定 / 目标>约束冲突升级 / parity 表 / G6 体验与保真 / 交付差距清单四问）→ `references/reference-alignment.md`
-- **可执行门禁工具**（`scripts/studio-gate.mjs` 约束引擎统一入口、`g6-fidelity.mjs` G6 主门禁、`probe-skeleton.js`+`skeleton-hash.mjs` 换皮检测、`workline-lock.mjs` 单写者/构建锁/md5 封存、`selftest.mjs` 49 项正反自测）→ `references/tooling.md`。**提示词只能建议，脚本才能拦住**：报 G6 结论必须贴脚本输出，未跑脚本视为 BLOCKED；交付必须附 `studio-gate` 的 JSON 报告。
+- **可执行门禁工具**（`scripts/studio-gate.mjs` 约束引擎统一入口、`g6-fidelity.mjs` G6 主门禁、`probe-skeleton.js`+`skeleton-hash.mjs` 换皮检测、`workline-lock.mjs` 单写者/构建锁/md5 封存、`selftest.mjs` 50 项正反自测）→ `references/tooling.md`。**提示词只能建议，脚本才能拦住**：报 G6 结论必须贴脚本输出，未跑脚本视为 BLOCKED；交付必须附 `studio-gate` 的 JSON 报告。
 - **UI 起步引擎**（`assets/ui-kit/`：`--se-*` DUCK 采样 token + 零滚动 app shell + 基础原语 + **DUCK 派生 16 组件与 8 页面骨架** `pages.{home,eggs,market,tasks,collections,pass,race,goos}`（任务页为扩展式：`TaskGroup` 受控 accordion，折叠显示前 maxRows 行 + 「+N」，点开显示全部；顶部子 tab/分类胶囊/市场筛选/PASS 三档/GOOS 分段都可点并切状态；无回调按钮统一标 `data-inert`，不留死控件） + Toast 优先级队列与里程碑独立通道 + `StudioUI.probe()`/`audit()` 自证）→ `references/ui-kit.md`。骨架级差距优先用它重排，不要继续给表格加圆角；只抽结构/比例/token/交互骨架，参考的美术素材、叙事文案、经济数值不得照搬（占位标签与占位块必须替换）。
 - 五种协作机制 + 唯一事实源 + 调度铁律 + 任务/推理解耦 + 收口四件套与调度故障处置（resume / 429 / 中断恢复）+ **工作线治理与产物单写者** → `references/studio-collaboration.md`
 - B01~B05 能力基准 + 效能看板 + 先审计再动手 → `references/studio-benchmark.md`
@@ -444,7 +444,7 @@ ImageGen 纯白底 (#FFFFFF, opaque)
 10. **真证据三不认**：假 SDK 绿不认真机、坐标表绿不认画面对（看真实截图）、账本写入不认权威状态（资源真变才算功能）；验收期代码/产物变了，对最终产物重跑审计（详见 `quality-gates.md` §12、`testing.md` §3.4）。
 11. **目标 > 约束**：用户硬约束（零新增 DOM/零新图/零滚动余量/冻结文案…）与用户目标（对齐参考/重做/缩小差距）冲突时必须停手，出「约束×目标」冲突表与选项交用户裁决；禁止用「合规」替代「达成」，禁止在约束内默默把重做降级成换皮（详见 `reference-alignment.md` §5）。
 12. **体验与保真门禁（G6）+ 差距清单**：对齐/复刻/重做类任务必须并排真截图对比 + 骨架级/皮肤级判定 + parity 表；DOM 骨架不变只改色值/圆角/阴影 = 换皮，不得称对齐完成；过程门禁全绿不能抵消 G6 FAIL；任何交付必带差距清单四问，禁止只报门禁通过数/测试数/文档数当进度（详见 `reference-alignment.md` §7/§8）。
-13. **纪律必须落到可执行脚本**：统一入口 `node scripts/studio-gate.mjs --manifest .studio-gates.json --out reports/gates.json`（缺必需门禁/超时/非零退出即 FAIL/BLOCKED，交付必附报告）；G6 跑 `node scripts/g6-fidelity.mjs --claim ...`（输出 verdict + 各 check + 指标，未跑脚本的 G6 结论视为 BLOCKED）；换皮判定用 `probe-skeleton.js` 采指纹 + `skeleton-hash.mjs` 比较；并行线用 `workline-lock.mjs` 登记单写者/拿构建锁/seal/verify；脚本改动必须跑 `node scripts/selftest.mjs`（49 项）且新增判定补反例；**脚本只能拒绝假完成，不能签发审美通过**（`aestheticSignoff: human-required`）（详见 `tooling.md`）。
+13. **纪律必须落到可执行脚本**：统一入口 `node scripts/studio-gate.mjs --manifest .studio-gates.json --out reports/gates.json`（缺必需门禁/超时/非零退出即 FAIL/BLOCKED，交付必附报告）；G6 跑 `node scripts/g6-fidelity.mjs --claim ...`（输出 verdict + 各 check + 指标，未跑脚本的 G6 结论视为 BLOCKED）；换皮判定用 `probe-skeleton.js` 采指纹 + `skeleton-hash.mjs` 比较；并行线用 `workline-lock.mjs` 登记单写者/拿构建锁/seal/verify；脚本改动必须跑 `node scripts/selftest.mjs`（50 项）且新增判定补反例；**脚本只能拒绝假完成，不能签发审美通过**（`aestheticSignoff: human-required`）（详见 `tooling.md`）。
 
 **世界观真源**：Bibi 与 Bobo 是因自然灵气汇聚而生的妖精，不是普通聊天角色。所有玩法、成长、关系、世界扩展围绕此设定。
 
