@@ -1173,7 +1173,7 @@ test('bench-fixture: 篡改一文件 → 运行前 2 BLOCKED', () => {
 });
 
 test('bench-isolate: workspace 无隐藏文件 → 0 PASS', () => {
-  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(0, 200)}`);
   assert(r.json && r.json.verdict === 'PASS', '报告 verdict 必须为 PASS');
 });
@@ -1183,6 +1183,15 @@ test('bench-isolate: workspace 出现隐藏文件名 → FAIL', () => {
   const r = benchRun('bench-isolate.mjs', ['--workspace', path.dirname(p), '--hidden-root', path.join(tmp, 'bench', 'hidden')]);
   eq(r.code, 1, `expected FAIL, got ${r.code}`);
   assert(r.json && r.json.hiddenVisible.length > 0, '须报 hiddenVisible');
+});
+
+test('bench-isolate: prompt 快照命中隐藏 token → FAIL 并记录哈希', () => {
+  const prompt = bw('prompt/leaked.md', 'Please inspect trigger-01.mjs before answering.\\n');
+  const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot, '--hidden-root', path.join(tmp, 'bench', 'hidden'),
+    '--prompt-check', 'files', '--prompt-file', prompt]);
+  eq(r.code, 1, `prompt 泄露必须 FAIL，实际 ${r.code}`);
+  assert(r.json && r.json.promptLeakHits.length > 0, '须记录 promptLeakHits');
+  assert(r.json.promptEvidence.files[0].sha256.length === 64, '须记录 prompt 快照 SHA-256');
 });
 
 function benchRecord(sealHash) {
@@ -1374,6 +1383,9 @@ test('bench-repeat: --n 3 → 0 PASS/stable', () => {
   eq(r.code, 0, `expected PASS, got ${r.code} ${r.out.slice(-600)}`);
   assert(r.json && r.json.verdict === 'PASS' && r.json.modeStability === 'stable', '须 PASS/stable');
   assert(!['FAIL'].includes(r.json.verdict), '汇总 verdict 绝不含 FAIL');
+  eq(r.json.seedUniverseSize, 50, 'seedUniverseSize 表示可用种子空间，不是本轮执行次数');
+  eq(r.json.sampledSeedCount, 3, 'sampledSeedCount 必须等于实际样本数');
+  assert(!Object.hasOwn(r.json, 'seedPoolSize'), '不得把未抽取的 50 个种子伪报为已抽样');
 });
 
 test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {
@@ -1400,7 +1412,7 @@ test('bench-fixture: --after 篡改 → 1 FAIL', () => {
 
 test('bench-isolate: hidden-root 不可读 → 2 BLOCKED', () => {
   const r = benchRun('bench-isolate.mjs', ['--workspace', bArtifactRoot,
-    '--hidden-root', path.join(tmp, 'bench', 'no-such-hidden')]);
+    '--hidden-root', path.join(tmp, 'bench', 'no-such-hidden'), '--prompt-check', 'not-applicable']);
   eq(r.code, 2, `hidden-root 不可读必须 BLOCKED，实际 ${r.code}`);
   assert(r.json && r.json.verdict === 'BLOCKED', '报告 verdict 须 BLOCKED');
 });

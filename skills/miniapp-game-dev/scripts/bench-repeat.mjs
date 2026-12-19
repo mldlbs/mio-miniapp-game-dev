@@ -184,7 +184,8 @@ async function main() {
     durationMs: { mean: round4(meanOf(durations)), variance: round4(varianceOf(durations)) },
     verdicts, failedSamples, modeStability, unstable, verdict,
     seeds: samples.map((s) => s.seed),
-    seedPoolSize: Math.max(SEED_POOL_SIZE, opts.n),
+    seedUniverseSize: SEED_POOL_SIZE,
+    sampledSeedCount: samples.length,
     samples,
     note: '本 verdict 表仅表重复性证据充分性；被测产物失败在 verdicts[]/failedSamples 体现，不产生判定器 FAIL；'
       + '与 J-DET（判定器确定性）严格分列；不代 QA 签发',
