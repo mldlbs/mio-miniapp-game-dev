@@ -35,7 +35,7 @@ references/reference-alignment.md ← 【团队】参考对齐与差距清单：
 references/studio-collaboration.md ← 【团队】五种协作机制 + 唯一事实源 + 调度铁律 + 任务/推理解耦
 references/studio-benchmark.md ← 【团队】B01~B05 能力基准 + 研发效能看板 + 先审计再动手
 references/rigor-modes.md      ← 【团队】流程重量档位（minimal/standard/full）+ 正交的 automation 三模式 + 三条不可降红线（MIT，来源见 THIRD_PARTY.md）
-references/tooling.md          ← 【工具】可执行门禁：g6-fidelity（G6 主门禁）/ probe-skeleton + skeleton-hash（换皮检测）/ workline-lock（单写者+构建锁+md5 封存）/ selftest（20 项正反自测）
+references/tooling.md          ← 【工具】可执行门禁：g6-fidelity（G6 主门禁）/ probe-skeleton + skeleton-hash（换皮检测）/ workline-lock（单写者+构建锁+md5 封存）/ selftest（49 项正反自测）
 references/thirdparty/level-design.md      ← 【能力】关卡：真实度量→灰盒→房间图→节奏与可达性检查（Apache-2.0，来源见 THIRD_PARTY.md）
 references/thirdparty/game-feel.md         ← 【能力】手感：trauma 震动/命中停顿/挤压回弹 + 反馈通道断言（Apache-2.0）
 references/thirdparty/create-game-assets.md ← 【能力】美术：风格圣经/资产清单/栅格 QA/许可记账（Apache-2.0）
