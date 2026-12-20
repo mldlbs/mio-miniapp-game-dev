@@ -17,7 +17,7 @@
 | `scripts/lib/png.mjs` | 零依赖 PNG 编解码（8-bit，非隔行，colorType 0/2/3/4/6） |
 | `scripts/lib/md.mjs` | Markdown 表格解析（锚定表 / parity 表） |
 | `scripts/lib/skeleton.mjs` | 指纹比较与静态 HTML 标签树指纹 |
-| `scripts/selftest.mjs` | 正反自测（80 项，含 ui-kit 组件/Toast 优先级/audit/probe 一致性 + DUCK 派生 8 页面骨架 + 扩展式任务页 TaskGroup + 死控件 inert 检查 + 真实页面竖切透传 art/本地化标签 + 基准离线 canary/隔离 samples 豁免/B02 参数化负测），**任何脚本改动必须保持全绿并补反例** |
+| `scripts/selftest.mjs` | 正反自测（81 项，含 ui-kit 组件/Toast 优先级/audit/probe 一致性 + DUCK 派生 8 页面骨架 + 扩展式任务页 TaskGroup + 死控件 inert 检查 + 真实页面竖切透传 art/本地化标签 + 基准离线 canary/隔离 samples 豁免/B02 参数化负测），**任何脚本改动必须保持全绿并补反例** |
 
 全部零 npm 依赖，Node ≥ 18 直跑：`node scripts/<name>.mjs ...`。
 
