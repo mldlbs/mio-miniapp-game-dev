@@ -1619,6 +1619,35 @@ test('bench-repeat: --n 2 → 3 / 缺 artifact → 2 BLOCKED', () => {
   assert(!b02ok.out.includes('usage'), 'B02 --n 50 不得报 usage');
 });
 
+test('bench-repeat: seed-base-plus-index strategy is reproducible', () => {
+  const dirs = [];
+  const seeds = [42, 43, 44];
+  for (let i = 0; i < seeds.length; i++) {
+    const seed = seeds[i];
+    const runId = makeRunId(seed, 1700000000000 + seed);
+    const dir = path.join(tmp, 'bench', `repeat-linear-artifact-${i}`);
+    benchCopyTree(bArtifactRoot, dir);
+    const ev = { ...bEv, runId };
+    fs.writeFileSync(path.join(dir, 'trace.jsonl'),
+      JSON.stringify({ ...ev, prevHash: chainGenesis(runId, seed), lineHash: lineHashOf(ev) }) + '\n');
+    dirs.push(dir);
+  }
+  const r = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '3', '--fixture', bRealFixtureRoot,
+    '--artifact', dirs.join(','), '--mode', 'single', '--seed-base', '42',
+    '--seed-strategy', 'seed-base-plus-index', '--out', path.join(tmp, 'bench', 'repeat-linear.json')], B_CANARY_ENV);
+  eq(r.code, 0, `linear seed strategy expected PASS, got ${r.code} ${r.out.slice(-600)}`);
+  assert(r.json && r.json.verdict === 'PASS', 'linear seed strategy must complete');
+  eq(r.json.seedPoolStrategy, 'seed-base-plus-index', 'strategy must be explicit in report');
+  eq(JSON.stringify(r.json.seeds), JSON.stringify(seeds), 'seeds must be seedBase + zero-based index');
+  const expectedPool = Array.from({ length: 50 }, (_, i) => 42 + i);
+  eq(r.json.seedPoolSize, 50, 'linear seed pool must contain 50 candidates');
+  eq(r.json.seedPoolDigest, sha256Bytes(Buffer.from(JSON.stringify(expectedPool), 'utf8')),
+    'linear seed pool digest must be reproducible');
+  const bad = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '3', '--artifact', bArtifactRoot,
+    '--mode', 'single', '--seed-strategy', 'unknown']);
+  eq(bad.code, 3, 'unknown seed strategy must be rejected as usage');
+});
+
 // ---------- 补充反例：证明每个门禁「缺证据/坏输入」都不会被跳过当通过 ----------
 test('bench-fixture: --after 篡改 → 1 FAIL', () => {
   const p = path.join(tmp, 'bench', 'fixture', 'input', 'src', 'rules.js');
