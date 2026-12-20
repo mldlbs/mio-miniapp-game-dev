@@ -139,7 +139,7 @@ node scripts/workline-lock.mjs status
 
 
 ```bash
-node scripts/selftest.mjs   # 期望 80/80 passed
+node scripts/selftest.mjs   # 期望 81/81 passed
 ```
 
 覆盖：PNG 编解码往返；g6 正例 PASS+报告落盘；换皮 FAIL、无变化 FAIL、polish 豁免；视口不一致 FAIL、像素明显不同 FAIL；锚定表非法层级/缺截图 FAIL；parity missing 无处置 FAIL；差距清单缺问 FAIL；缺输入 BLOCKED；skeleton-hash 三种 verdict；**probe-skeleton.js 真实 IIFE 在假 DOM 上判 RESKIN/SKELETON_CHANGED**；单写者冲突、构建锁独占/释放/超时接管、seal 需持锁、verify 抓 DRIFT、缺产物 exit 2；studio-gate 全绿 PASS、单门禁 FAIL 其余仍执行、blocked code 2 → BLOCKED、缺必需门禁 → BLOCKED（永不 PASS）、超时 → FAIL(timedOut)、坏 manifest → exit 3。
