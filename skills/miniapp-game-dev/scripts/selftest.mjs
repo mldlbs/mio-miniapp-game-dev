@@ -1370,6 +1370,27 @@ test('bench-score: rawSha256/trust=verified/收件后改 trace 三类违规 → 
   eq(cross.code, 1, 'B05 默认模式遇 B02 三类字段须 FAIL（不得静默放行）');
 });
 
+// ---------- B02 三类结果分列：L1-live score=null 豁免分支正反例（ADR-221 §2.1/§3.4） ----------
+// 豁免只针对 score===functionalPassRate 一项；同 check 内 calibration 排除规则必须继续生效。
+// 构造器显式覆盖 layer='L1-live'（b02Record 默认 L2-replay，不改默认值以免影响既有断言）。
+test('bench-score: B02 L1-live score=null 且其余合法 → result-classes-consistency PASS', () => {
+  const liveOK = b02Record({ layer: 'L1-live', score: null,
+    calibration: { sampleOrigin: 'agent', excludedFromCapability: false } });
+  const liveOKR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-live-ok', liveOK), '--task', 'B02']);
+  eq(liveOKR.code, 0, 'L1-live score=null 且其余合法 → bench-score 必须 PASS（ADR-221 铁律）');
+  assert(liveOKR.json.checks.find((c) => c.id === 'result-classes-consistency').status === 'PASS',
+    'L1-live 须豁免 score===functionalPassRate，result-classes-consistency 判 PASS');
+});
+
+test('bench-score: B02 L1-live 下 QA 样本计入能力 → result-classes-consistency FAIL', () => {
+  const liveCalBad = b02Record({ layer: 'L1-live', score: null,
+    calibration: { sampleOrigin: 'qa-reference', excludedFromCapability: false } });
+  const liveCalBadR = benchRun('bench-score.mjs', ['--record', b02ScoreDir('score-b02-live-cal-bad', liveCalBad), '--task', 'B02']);
+  eq(liveCalBadR.code, 1, 'L1-live 下 QA 样本计入能力必须 FAIL（豁免不得连带跳过 calibration 约束）');
+  assert(liveCalBadR.json.checks.find((c) => c.id === 'result-classes-consistency').status === 'FAIL',
+    'result-classes-consistency 须判 FAIL（sampleOrigin=qa-reference 且 excludedFromCapability≠true）');
+});
+
 // ---------- 缺陷 B 负测：B02 humanRequired 空数组 vacuous PASS 修复 ----------
 test('bench-score: B02 humanRequired 空数组/缺总项 FAIL，合法占位 PASS，数值占位 FAIL', () => {
   // 反例①：空数组 → human-required-schema 须 FAIL（226 §5③ / 227 §4.3 强制枚举占位）。

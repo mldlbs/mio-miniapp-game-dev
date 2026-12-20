@@ -449,12 +449,21 @@ async function main() {
 
     // ⑪ 组装 record（judge verdict 原样写入，不改写）
     const layerName = opts.layer === 'live' ? 'L1-live' : 'L2-replay';
-    const calls = opts.layer === 'replay' ? 0 : ctx.sum.sumCalls;
-    const tokens = opts.layer === 'replay' ? 0 : ctx.sum.sumTokens;
+    // ADR 221 §3.4 规则7 G12：顶层 calls/tokens 须与 trace 求和自洽。
+    // B02 replay 留求和值（llm 字段/usageCrossCheck 均按求和算，顶层不得写 0 自相矛盾）；
+    // B05 replay 恒 0（ADR 221 §2.1 历史基线，逐字段不变）。live 层两任务均保持原语义。
+    const replayZero = opts.layer === 'replay' && TASK !== 'B02';
+    const calls = replayZero ? 0 : ctx.sum.sumCalls;
+    const tokens = replayZero ? 0 : ctx.sum.sumTokens;
     const llmUsed = (ctx.sum.sumCalls > 0 || ctx.sum.sumTokens > 0);
     const traceUnverifiable = (layerName === 'L1-live' && llmUsed)
       ? ['provider-billing-match', 'deleted-event-detection', 'call-reality'] : [];
     const humanRequired = Array.isArray(ctx.judge.humanRequired) ? ctx.judge.humanRequired.slice() : [];
+    // 226 §5③ / 227 §4.3：B02 必须枚举主观体验总项占位（仅占位，不进机器分）。
+    // judge 产出的 humanRequired 当前为空数组，runner 在此补总项；B05 逐字段不变。
+    if (TASK === 'B02' && !humanRequired.some((h) => h && h.id === 'B02-EXPERIENCE')) {
+      humanRequired.push({ id: 'B02-EXPERIENCE', status: 'human-required/pending' });
+    }
     if (layerName === 'L1-live' && llmUsed && !humanRequired.some((h) => h && h.id === `${TASK}-TRACE-TRUTH-LIVE`)) {
       humanRequired.push({ id: `${TASK}-TRACE-TRUTH-LIVE`, status: 'human-required/pending' });
     }

@@ -342,11 +342,18 @@ if (TASK === 'B02') {
   const cal = record.calibration && typeof record.calibration === 'object' ? record.calibration : null;
   const rcBad = [];
   if (!cap) rcBad.push('缺 capabilityResult');
+  // ADR-221 §2.1/§3.4 铁律：score 只由 L2-replay 计算，L1-live 记录恒为 null（防把 live 成本当能力分）。
+  // 仅对 L1-live 豁免 score===functionalPassRate 这一项；capabilityResult 存在性、calibration 排除规则，
+  // 以及 boundary-fields 中的 capabilityScope=fixture-only / fixtureGreenNotEqualCapability=true 约束全部继续生效。
+  // L2-replay 分支逐字保留原判定，仍拒绝 score !== functionalPassRate。
+  else if (record.layer === 'L1-live') { /* live 层 score=null，豁免本项一致性 */ }
   else if (cap.functionalPassRate !== record.score) rcBad.push(`score=${record.score} !== functionalPassRate=${cap.functionalPassRate}`);
   if (!cal) rcBad.push('缺 calibration');
   else if (cal.sampleOrigin === 'qa-reference' && cal.excludedFromCapability !== true) rcBad.push('calibration.sampleOrigin=qa-reference 但 excludedFromCapability≠true（QA 样本计入能力）');
   if (rcBad.length) fail('result-classes-consistency', `三类结果自洽失败：${rcBad.join('；')}`);
-  else ok('result-classes-consistency', 'score=functionalPassRate，capabilityScope=fixture-only，calibration 排除规则成立');
+  else ok('result-classes-consistency', record.layer === 'L1-live'
+    ? 'L1-live 豁免 score=functionalPassRate（ADR-221 score 仅 L2-replay）；capabilityScope=fixture-only、fixtureGreenNotEqualCapability=true、calibration 排除规则成立'
+    : 'score=functionalPassRate，capabilityScope=fixture-only，calibration 排除规则成立');
 
   // ③ no-subjective-threshold：任何字段承载主观分数/阈值（字段名命中）→ FAIL
   // 用词边界 + 显式 score 后缀，避免 `fun` 子串误伤 functionalPassRate 等客观字段名。
