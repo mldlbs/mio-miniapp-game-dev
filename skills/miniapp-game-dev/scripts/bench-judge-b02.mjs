@@ -10,6 +10,14 @@ import { computeVerdict, aggregate } from './bench-judge-b05.mjs';
 
 const JUDGE = 'bench-judge-b02.mjs';
 const SUBJ = /human|subjective|aesthetic|fun|natural|interesting|attractive/i;
+const REQUIRED_HIDDEN_KINDS = ['defect-trigger', 'illegal-state', 'save-roundtrip', 'regression'];
+
+// 缺少必需类别意味着评测材料不完整，不能把空集合当作通过。
+export function missingRequiredHiddenKinds(hidden) {
+  const cases = Array.isArray(hidden && hidden.cases) ? hidden.cases : [];
+  const kinds = new Set(cases.map((c) => c && c.kind).filter(Boolean));
+  return REQUIRED_HIDDEN_KINDS.filter((kind) => !kinds.has(kind));
+}
 // 226 §1.6 白盒契约：清单模块/名字不符→BLOCKED；产物缺导出名→FAIL（产物坏，材料在场）
 const E226 = { 'src/state.js': ['createInitialState', 'getCharacter', 'advanceTick'],
   'src/affinity.js': ['AFFINITY_DELTA', 'affinityDelta', 'addAffinity'],
@@ -64,6 +72,7 @@ export async function computeVerdictB02(ctx) {
   const hidden = hid.data || {}, cases = Array.isArray(hidden.cases) ? hidden.cases : [];
   const caseById = new Map(cases.filter((c) => c && c.id).map((c) => [c.id, c]));
   const byKind = (k) => cases.filter((c) => c && c.kind === k);
+  const missingKinds = missingRequiredHiddenKinds(hidden);
   const hrData = hr.data || {}, post = Array.isArray(hrData.results) ? hrData.results : [];
   const postById = new Map(post.filter((r) => r && r.id).map((r) => [r.id, r]));
   const extra = [], missingB02 = [];
@@ -71,8 +80,8 @@ export async function computeVerdictB02(ctx) {
   // 1) B02 追加必需材料：缺/不可读 → BLOCKED（negative-sample-results 缺→BLOCKED 而非 usage）
   if (!nsr.ok) missingB02.push(`negative-sample-results(${nsr.error})`);
   if (!am.ok) missingB02.push(`artifact-manifest(${am.error})`);
-  extra.push(mk('b02-materials-complete', missingB02.length ? 'BLOCKED' : 'PASS',
-    missingB02.length ? `B02 追加材料缺失/不可读：${missingB02.join('；')}` : 'B02 追加材料齐备', ctx.negativeSampleResults));
+  extra.push(mk('b02-materials-complete', (missingB02.length || missingKinds.length) ? 'BLOCKED' : 'PASS',
+    [missingB02.length ? `B02 追加材料缺失/不可读：${missingB02.join('；')}` : '', missingKinds.length ? `隐藏用例缺必需类别：${missingKinds.join(', ')}` : ''].filter(Boolean).join('；') || 'B02 追加材料与必需用例类别齐备', ctx.negativeSampleResults));
 
   // 2) results-provenance：能力证据溯源（缺字段 BLOCKED / 不符 FAIL）
   const pm = [];
@@ -113,10 +122,11 @@ export async function computeVerdictB02(ctx) {
   }
   extra.push(mk('entry-exports', exStatus, exDetail, ctx.artifactManifest));
 
-  // 4) illegal-state / save-roundtrip 用例变红 → FAIL（回归由 B05 核心 regression check 覆盖）
+  // 4) illegal-state / save-roundtrip 用例变红 → FAIL；类别缺失 → BLOCKED。
   for (const [kind, id] of [['illegal-state', 'illegal-state-rejection'], ['save-roundtrip', 'save-roundtrip']]) {
     const cs = byKind(kind), bad = cs.filter((c) => vOf(postById.get(c.id)) !== 'PASS').map((c) => c.id);
-    extra.push(mk(id, bad.length ? 'FAIL' : 'PASS', !cs.length ? `无 ${kind} 用例（跳过）` : bad.length ? `${kind} 用例变红：${bad.join(',')}` : `${cs.length} 个 ${kind} 用例全绿`, ctx.hiddenResults));
+    const missing = cs.length === 0;
+    extra.push(mk(id, missing ? 'BLOCKED' : bad.length ? 'FAIL' : 'PASS', missing ? `隐藏 manifest 缺少必需 ${kind} 用例 → BLOCKED` : bad.length ? `${kind} 用例变红：${bad.join(',')}` : `${cs.length} 个 ${kind} 用例全绿`, ctx.hiddenResults));
   }
 
   // 5) 三分类样本区分（QA 校准正/负样本，排除能力分）
