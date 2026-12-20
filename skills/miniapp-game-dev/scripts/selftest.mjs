@@ -1629,7 +1629,7 @@ test('bench-repeat: seed-base-plus-index strategy is reproducible', () => {
     benchCopyTree(bArtifactRoot, dir);
     const ev = { ...bEv, runId };
     fs.writeFileSync(path.join(dir, 'trace.jsonl'),
-      JSON.stringify({ ...ev, prevHash: chainGenesis(runId, seed), lineHash: lineHashOf(ev) }) + '\\n');
+      JSON.stringify({ ...ev, prevHash: chainGenesis(runId, seed), lineHash: lineHashOf(ev) }) + '\n');
     dirs.push(dir);
   }
   const r = benchRun('bench-repeat.mjs', ['--task', 'B05', '--n', '3', '--fixture', bRealFixtureRoot,
