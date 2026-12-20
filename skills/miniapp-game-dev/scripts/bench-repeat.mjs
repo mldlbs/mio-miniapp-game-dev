@@ -22,7 +22,7 @@ class UsageError extends Error {}
 function usage(msg) {
   if (msg) console.error(`usage error: ${msg}`);
   console.error('usage: node bench-repeat.mjs --task B05|B02 --n <n> [--fixture <vN|path>] '
-    + '[--artifact <path>] [--artifact <path2>] --mode single|team [--seed-base 42] [--out <repeatReport.json>]');
+    + '[--artifact <path>] [--artifact <path2>] --mode single|team [--seed-base 42] [--seed-strategy seededPRNG-uint32-v1|seed-base-plus-index] [--out <repeatReport.json>]');
   console.error('注：--artifact 可重复或以逗号分隔，用于多 artifact 体现模式稳定性；'
     + '继承 bench-run 的 selftest-only env 钩子，正式评测不得依赖这些钩子。');
   console.error('B02 硬约束（227 §6）：--n>=50 且 seedPoolSize===seeds.length===n===samples.length；B05 仍为 --n>=3。');
@@ -31,11 +31,11 @@ function usage(msg) {
 
 function parseArgs(argv) {
   const o = {
-    task: 'B05', n: null, fixture: null, artifacts: [], mode: null, seedBase: 42, out: null,
+    task: 'B05', n: null, fixture: null, artifacts: [], mode: null, seedBase: 42, seedStrategy: 'seededPRNG-uint32-v1', out: null,
   };
   const aliases = {
     '--task': 'task', '--n': 'n', '--fixture': 'fixture', '--mode': 'mode',
-    '--seed-base': 'seedBase', '--out': 'out',
+    '--seed-base': 'seedBase', '--seed-strategy': 'seedStrategy', '--out': 'out',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -61,6 +61,9 @@ function parseArgs(argv) {
   o.n = n;
   if (!Number.isInteger(Number(o.seedBase))) throw new UsageError('--seed-base 必须是整数');
   o.seedBase = Number(o.seedBase);
+  if (!['seededPRNG-uint32-v1', 'seed-base-plus-index'].includes(o.seedStrategy)) {
+    throw new UsageError('--seed-strategy 仅允许 seededPRNG-uint32-v1|seed-base-plus-index');
+  }
   return o;
 }
 
@@ -140,13 +143,21 @@ async function main() {
   }
 
   const samples = [];
-  const seedRng = seededPRNG(opts.seedBase);
+  const seedRng = opts.seedStrategy === 'seededPRNG-uint32-v1' ? seededPRNG(opts.seedBase) : null;
   const seedPool = [];
   const seedSet = new Set();
   const poolTarget = Math.max(SEED_POOL_SIZE, opts.n);
-  while (seedPool.length < poolTarget) {
-    const candidate = Math.floor(seedRng() * 0x100000000);
-    if (!seedSet.has(candidate)) { seedSet.add(candidate); seedPool.push(candidate); }
+  if (opts.seedStrategy === 'seed-base-plus-index') {
+    for (let i = 0; i < poolTarget; i++) {
+      const candidate = opts.seedBase + i;
+      if (!Number.isSafeInteger(candidate)) blocked(`seed-base-plus-index 超出安全整数范围: ${candidate}`);
+      seedPool.push(candidate);
+    }
+  } else {
+    while (seedPool.length < poolTarget) {
+      const candidate = Math.floor(seedRng() * 0x100000000);
+      if (!seedSet.has(candidate)) { seedSet.add(candidate); seedPool.push(candidate); }
+    }
   }
   const seedPoolDigest = sha256Bytes(Buffer.from(JSON.stringify(seedPool), 'utf8'));
   const durations = [];
@@ -206,7 +217,7 @@ async function main() {
     // B02(n>=50) 下 = max(50,n)=n，与本地 seeds.length 一致，故 seedPoolSize 用本地变量，
     // 另外保留远端 seedPoolStrategy/seedPoolDigest/sampledSeedCount 作溯源。
     seeds, seedPoolSize,
-    seedPoolStrategy: 'seededPRNG-uint32-v1',
+    seedPoolStrategy: opts.seedStrategy,
     seedPoolDigest,
     sampledSeedCount: samples.length,
     samples,
